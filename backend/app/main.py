@@ -149,11 +149,9 @@ def _sebashem(call, text: str) -> str:
 @app.post('/api/transliterate', response_model=MachineResponse)
 def machine_transliterate(req: MachineRequest):
     """A hieroglyphic line's transliteration by SebaShem (as MdC ASCII, like a transliteration line)."""
-    warnings: list[str] = []
-    mdc = documents.line_to_mdc(Line(mode='hiero', source=req.text), warnings, 1)
-    if not mdc or not hiero.interpret(req.text).unicode.strip():
+    if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to transliterate')
-    return MachineResponse(text=_sebashem(sebashem.transliterate, mdc), warnings=warnings)
+    return MachineResponse(text=_sebashem(sebashem.transliterate, req.text))
 
 
 @app.post('/api/translate', response_model=MachineResponse)

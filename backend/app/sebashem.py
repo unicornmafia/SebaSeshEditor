@@ -10,10 +10,15 @@ The service's address is SEBASHEM_URL (default http://localhost:8000).
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
-from .documents import join_suffixes
+from hieropy import uninames
+
+from . import hiero, signs
+from .documents import Line, join_suffixes, line_to_mdc
+from .translit import unicode_to_ascii
 
 TIMEOUT = 120
 
@@ -53,8 +58,43 @@ def _joined(segments: list[dict], field: str) -> str:
     return ' '.join((seg.get('marked') or {}).get(field) or seg[field] for seg in segments).strip()
 
 
-def transliterate(mdc: str) -> str:
-    data = _post('/v1/transliterate', mdc)
+# A sign name in MdC; not a reference (|R1), a modifier (\\R90) or a command ($r, #b).
+_SIGN_NAME = re.compile(r'(?<![\\|$#A-Za-z0-9])[A-Za-z]+[0-9]*[A-Za-z]*')
+
+
+def _gardiner_name(token: str) -> str:
+    char = hiero.sign_to_char(token)
+    return (uninames.char_to_name(char) if char else None) or token
+
+
+def gardiner_mdc(source: str) -> str:
+    """A hieroglyphic line as MdC with Gardiner codes only (imAx -> F39, mr -> U6): SebaShem
+    knows only a few phonetic codes. Codes nobody knows are passed on as typed."""
+    mdc = line_to_mdc(Line(mode='hiero', source=source), [], 1) or ''
+    return _SIGN_NAME.sub(lambda m: _gardiner_name(m.group(0)), mdc)
+
+
+def _sign_reading(source: str) -> str | None:
+    """A line of one sign: its usual reading (F39 -> imAx), as the sign list gives it, with the
+    line's references around it. None for any other line."""
+    interp = hiero.interpret(source)
+    if not interp.ok or interp.sign_notes:
+        return None
+    chars = [c for c in interp.unicode if uninames.char_to_name(c)]
+    readings = signs.readings_of(chars[0]) if len(chars) == 1 else []
+    if not readings:
+        return None
+    reading = unicode_to_ascii(readings[0])
+    if not interp.parts:
+        return reading
+    return ' '.join('|' + p.ref if p.ref is not None else reading for p in interp.parts)
+
+
+def transliterate(source: str) -> str:
+    """A hieroglyphic line's transliteration (MdC ASCII)."""
+    if reading := _sign_reading(source):
+        return reading
+    data = _post('/v1/transliterate', gardiner_mdc(source))
     return join_suffixes(_joined(data['segments'], 'transliteration'))
 
 

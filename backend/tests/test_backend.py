@@ -681,3 +681,20 @@ def test_sebashem_unreachable(monkeypatch):
 def test_transliterate_needs_hieroglyphs(fake_sebashem):
     assert client.post('/api/transliterate', json={'text': '|R12'}).status_code == 422
     assert not fake_sebashem
+
+
+def test_single_sign_is_read_as_the_sign_list_reads_it(fake_sebashem):
+    for text, reading in (('imAx', 'imAx'), ('F39', 'imAx'), ('\U0001312a', 'imAx'), ('|R1-F39', '|R1 imAx')):
+        r = client.post('/api/transliterate', json={'text': text})
+        assert r.json()['text'] == reading, text
+    assert not fake_sebashem
+
+
+def test_sebashem_gets_gardiner_codes(fake_sebashem):
+    from app.sebashem import gardiner_mdc
+    assert gardiner_mdc('mr-r:t') == 'U6-D21:X1'
+    assert gardiner_mdc('|R12-imAx-nTr-!') == '|R12-F39-R8-!'
+    # A code nobody knows goes as typed.
+    assert gardiner_mdc('mr-iit') == 'U6-iit'
+    client.post('/api/transliterate', json={'text': 'mr-r:t'})
+    assert fake_sebashem == [('/v1/transliterate', 'U6-D21:X1')]

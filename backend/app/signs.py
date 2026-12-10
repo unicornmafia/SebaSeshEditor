@@ -63,5 +63,15 @@ def sign_list() -> list[dict]:
     return categories
 
 
+@lru_cache(maxsize=1)
+def _readings_by_char() -> dict[str, list[str]]:
+    return {s['char']: s['readings'] for cat in sign_list() for s in cat['signs']}
+
+
+def readings_of(char: str) -> list[str]:
+    """A sign's readings (Unicode transliteration), the usual one first, as the picker shows them."""
+    return _readings_by_char().get(char, [])
+
+
 def sign_info(char: str) -> str:
     return _clean_info(uniproperties.char_to_info(char))
