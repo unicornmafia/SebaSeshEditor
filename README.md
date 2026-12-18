@@ -111,7 +111,9 @@ listed in a notice after export. Lines that can't be rendered are skipped and re
 
 Hieroglyphic lines have a ṯ button among their line buttons: it sends the line to
 [SebaShem](../SebaShem) and puts the transliteration it returns in a new line directly below.
-Transliteration lines have a translate button that does the same with the English translation.
+Next to it, a translate button adds both the transliteration and the English translation as two
+new lines below, chosen together by SebaShem's `/v1/pipeline/joint` (or `/v1/pipeline` on an
+older SebaShem). Transliteration lines have a translate button that adds the English translation.
 Line references (`|R12`) are kept in place. A line of a single sign gets the sign's usual
 reading, as the sign panel lists it (`F39` -> `imAx`), without asking SebaShem; other lines go to
 SebaShem with every sign as its Gardiner code (`imAx` -> `F39`), since it knows only a few

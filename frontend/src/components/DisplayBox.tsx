@@ -1,7 +1,7 @@
 import { Fragment, forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { splitMatches } from '../search';
 import { asciiToUnicode } from '../translit';
-import { HIERO_FONTS, type Direction, type GlyphCursor, type HieroFont, type Line, type RenderPart } from '../types';
+import { HIERO_FONTS, type Direction, type GlyphCursor, type HieroFont, type Line, type MachineTask, type RenderPart } from '../types';
 import HieroGlyphs from './HieroGlyphs';
 import OmniGlyphs from './OmniGlyphs';
 
@@ -15,10 +15,13 @@ interface Props {
   onMove: (index: number, delta: number) => void;
   onDelete: (index: number) => void;
   onCopy: (index: number) => void;
-  /** SebaShem: a hieroglyphic line's transliteration, or a transliteration line's translation, as a new line below. */
-  onMachine: (index: number) => void;
-  /** Lines waiting for SebaShem. */
-  machineBusy: Set<string>;
+  /**
+   * SebaShem: a hieroglyphic line's transliteration, or a transliteration line's translation, as
+   * a new line below; or ('both') a hieroglyphic line's transliteration and translation, as two.
+   */
+  onMachine: (index: number, task: MachineTask) => void;
+  /** Lines waiting for SebaShem, and what for. */
+  machineBusy: Map<string, MachineTask>;
   /** Lines matching the search, and the text to mark in text lines. */
   matchIds?: Set<string>;
   highlight?: string;
@@ -197,17 +200,13 @@ const DisplayBox = forwardRef<HTMLDivElement, Props>(function DisplayBox(
                 aria-label="Copy line" disabled={!line.source.trim()}>
                 <i className="fa-regular fa-copy" />
               </button>
+              {line.mode === 'hiero' && (
+                <MachineButton task="transliterate" busy={machineBusy.get(line.id)} disabled={!line.source.trim()}
+                  onClick={() => onMachine(i, 'transliterate')} />
+              )}
               {(line.mode === 'hiero' || line.mode === 'translit') && (
-                <button type="button" className="btn btn-sm btn-link machine-button" onClick={() => onMachine(i)}
-                  title={line.mode === 'hiero'
-                    ? 'Transliterate with SebaShem (adds the transliteration below)'
-                    : 'Translate with SebaShem (adds the translation below)'}
-                  aria-label={line.mode === 'hiero' ? 'Transliterate line' : 'Translate line'}
-                  disabled={!line.source.trim() || machineBusy.has(line.id)}>
-                  {machineBusy.has(line.id) ? <i className="fa-solid fa-spinner fa-spin" />
-                    : line.mode === 'hiero' ? <span className="machine-glyph">{'\u1E6F'}</span>
-                    : <i className="fa-solid fa-language" />}
-                </button>
+                <MachineButton task={line.mode === 'hiero' ? 'both' : 'translate'} busy={machineBusy.get(line.id)}
+                  disabled={!line.source.trim()} onClick={() => onMachine(i, line.mode === 'hiero' ? 'both' : 'translate')} />
               )}
               <button type="button" className="btn btn-sm btn-link" title="Move up" disabled={i === 0} onClick={() => onMove(i, -1)}>
                 <i className="fa-solid fa-arrow-up" />
@@ -379,4 +378,28 @@ function Glyphs({ unicode, fontsize, hieroFont, direction }: {
     return <OmniGlyphs unicode={unicode} fontsize={fontsize} family={omniFamily} direction={direction} />;
   }
   return <HieroGlyphs unicode={unicode} fontsize={fontsize} direction={direction} />;
+}
+
+const MACHINE_BUTTONS: Record<MachineTask, { title: string; label: string }> = {
+  transliterate: { title: 'Transliterate with SebaShem (adds the transliteration below)', label: 'Transliterate line' },
+  translate: { title: 'Translate with SebaShem (adds the translation below)', label: 'Translate line' },
+  both: {
+    title: 'Translate with SebaShem (adds the transliteration and the translation below)',
+    label: 'Transliterate and translate line',
+  },
+};
+
+/** A SebaShem button: its spinner while the line waits for it, disabled while the line waits for any. */
+function MachineButton({ task, busy, disabled, onClick }: {
+  task: MachineTask; busy: MachineTask | undefined; disabled: boolean; onClick: () => void;
+}) {
+  const { title, label } = MACHINE_BUTTONS[task];
+  return (
+    <button type="button" className="btn btn-sm btn-link machine-button" onClick={onClick} title={title}
+      aria-label={label} disabled={disabled || busy !== undefined}>
+      {busy === task ? <i className="fa-solid fa-spinner fa-spin" />
+        : task === 'transliterate' ? <span className="machine-glyph">{'\u1E6F'}</span>
+        : <i className="fa-solid fa-language" />}
+    </button>
+  );
 }

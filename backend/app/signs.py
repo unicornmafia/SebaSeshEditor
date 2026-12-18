@@ -35,6 +35,12 @@ def _clean_info(info: str | None) -> str:
     return _ALLOWED_TAG.sub(r'<\1\2>', html.escape(info, quote=False))
 
 
+@lru_cache(maxsize=None)
+def mdc_code_of(name: str, char: str) -> str | None:
+    """The MdC code that reads back as `char` (its Unicode name `name`), or None if none does."""
+    return _mdc_code(name, char)
+
+
 @lru_cache(maxsize=1)
 def sign_list() -> list[dict]:
     readings: dict[str, list[str]] = {}
@@ -54,7 +60,7 @@ def sign_list() -> list[dict]:
                     'name': name,
                     'char': ch,
                     'extended': extended,
-                    'mdc': _mdc_code(name, ch),
+                    'mdc': mdc_code_of(name, ch),
                     'mnemonics': uninames.name_to_mnemonics(name),
                     'readings': readings.get(ch, []),
                 })

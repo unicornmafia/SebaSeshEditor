@@ -162,6 +162,25 @@ def machine_translate(req: MachineRequest):
     return MachineResponse(text=_sebashem(sebashem.translate, req.text))
 
 
+class PipelineResponse(BaseModel):
+    transliteration: str
+    translation: str
+
+
+@app.post('/api/transliterate-translate', response_model=PipelineResponse)
+def machine_pipeline(req: MachineRequest):
+    """A hieroglyphic line's transliteration (MdC ASCII) and English translation by SebaShem."""
+    if not hiero.interpret(req.text).unicode.strip():
+        raise HTTPException(422, 'This line has no hieroglyphs to translate')
+    try:
+        translit, translation = sebashem.transliterate_and_translate(req.text)
+    except sebashem.SebaShemError as err:
+        raise HTTPException(err.status, str(err)) from None
+    if not translit or not translation:
+        raise HTTPException(422, 'SebaShem returned nothing for this line')
+    return PipelineResponse(transliteration=translit, translation=translation)
+
+
 @app.get('/api/health')
 def health():
     return {'status': 'ok'}

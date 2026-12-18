@@ -6,14 +6,18 @@ single sign) and its line references (|B237). Positions are indexes into that li
 Edits keep the user's own text where they can: the source is split into its top-level pieces
 (between '-' or spaces), and if each piece accounts for whole items, pieces are cut and pasted
 as typed. Otherwise the line is written anew: MdC lines by the MdC writer (Gardiner codes),
-others as Unicode.
+others as Unicode. The MdC writer uses Unicode names, and MdC reads some of them as another
+sign (T19 is read as T19f) or not at all (T19e): those signs are written with the MdC code that
+does read back as them (T19A), or as their Unicode character (a hybrid line) if there is none.
 """
 
+import re
 from dataclasses import dataclass, field
 
+from hieropy import uninames
 from hieropy.unistructure import Fragment
 
-from . import hiero
+from . import hiero, signs
 from .convert import fragment_to_mdc
 
 
@@ -54,16 +58,46 @@ def _runs(items: list[Item]):
         yield Fragment(run)
 
 
+# A sign name in the MdC writer's output (not a modifier \R90 or a command $r, #b).
+_SIGN_NAME = re.compile(r'(?<![\\|$#A-Za-z0-9])[A-Za-z]+[0-9]+[A-Za-z]*')
+# Hieroglyphs only, without format controls: what two writings of a group must agree on.
+_NOT_SIGN = re.compile('[\U00013430-\U0001345F\uFE00-\uFE0F]')
+
+
+def _signs_only(text: str) -> str:
+    return _NOT_SIGN.sub('', text)
+
+
+def _readable_sign(name: str) -> str:
+    """A sign name as written, or the code (or character) that reads back as that sign."""
+    char = uninames.name_to_char(name)
+    if not char:
+        return name
+    interp = hiero.interpret(name)
+    if interp.ok and interp.unicode == char and not interp.sign_notes:
+        return name
+    return signs.mdc_code_of(name, char) or char
+
+
+def _fragment_mdc(fragment: Fragment, warnings: list[str]) -> str:
+    """A run of groups as MdC that reads back as the same signs."""
+    mdc, conv_warnings = fragment_to_mdc(fragment)
+    warnings.extend(conv_warnings)
+    fixed = _SIGN_NAME.sub(lambda m: _readable_sign(m.group(0)), mdc)
+    if fixed == mdc:
+        return mdc
+    # A sign that MdC would misread: check the repaired text, else keep the run as Unicode.
+    interp = hiero.interpret(fixed)
+    if interp.ok and _signs_only(interp.unicode) == _signs_only(str(fragment)):
+        return fixed
+    return str(fragment)
+
+
 def to_mdc(items: list[Item], warnings: list[str]) -> str:
     out = []
     with hiero.HIEROPY_LOCK:
         for run in _runs(items):
-            if isinstance(run, str):
-                out.append('|' + run)
-            else:
-                mdc, conv_warnings = fragment_to_mdc(run)
-                warnings.extend(conv_warnings)
-                out.append(mdc)
+            out.append('|' + run if isinstance(run, str) else _fragment_mdc(run, warnings))
     return '-'.join(out)
 
 

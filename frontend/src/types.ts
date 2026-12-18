@@ -1,5 +1,8 @@
 export type Mode = 'hiero' | 'translit' | 'latin' | 'bold' | 'italic';
 
+/** What SebaShem does with a line: transliterate (hieroglyphs), translate (a transliteration), or both (hieroglyphs). */
+export type MachineTask = 'transliterate' | 'translate' | 'both';
+
 /** Writing direction of a hieroglyphic line: h(orizontal)/v(ertical) + lr/rl. Default 'hlr'. */
 export type Direction = 'hlr' | 'hrl' | 'vlr' | 'vrl';
 export type Orientation = 'h' | 'v';

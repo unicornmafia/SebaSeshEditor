@@ -537,6 +537,18 @@ def test_cut_inside_a_typed_piece_rewrites_the_line():
     assert r['ok'] and r['mdc'] == 'B1' and hiero.interpret(r['source']).unicode == A1 + C1
 
 
+def test_paste_into_mdc_keeps_signs_mdc_would_misread():
+    """MdC reads T19 as T19f and does not know T19e: picked signs must stay what they are."""
+    from app.editing import edit
+    for char, expected in (('\U0001331f', 'A1-\U0001331f-G43'),   # T19: Unicode, not T19
+                           ('\U0001423c', 'A1-\U0001423c-G43'),   # T19e: no MdC code
+                           ('\U00014238', 'A1-T19A-G43'),          # T19a: MdC writes it T19A
+                           ('\U00013000', 'A1-A1-G43')):           # A1: plain MdC as before
+        r = edit('A1-G43', 'paste', 1, 1, char)
+        assert r.ok and r.source == expected, (hex(ord(char)), r.source)
+        assert hiero.interpret(r.source).unicode == '\U00013000' + char + '\U00013171'
+
+
 def test_paste_rejects_non_hieroglyphs():
     r = _edit(source='A1', op='paste', start=1, text='i-w-r:')
     assert not r['ok'] and 'Cannot paste' in r['error']
@@ -628,7 +640,12 @@ def fake_sebashem(monkeypatch):
     import http.server
     import threading
 
-    sent: list[tuple[str, str]] = []
+    class Sent(list):
+        """The (path, text) requests; `missing`: paths answered with 404, as an older SebaShem would."""
+        missing: set[str]
+
+    sent = Sent()
+    sent.missing = missing = set()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -637,7 +654,19 @@ def fake_sebashem(monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             sent.append((self.path, body['text']))
-            if self.path == '/v1/transliterate':
+            if self.path in missing:
+                data = json.dumps({'detail': 'Not Found'}).encode()
+                self.send_response(404)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if self.path.startswith('/v1/pipeline'):
+                segs = [{'transliteration': 'Dd .n .f', 'translation': 'he said', 'marked': None},
+                        {'transliteration': 'iry pa.t', 'translation': 'the noble',
+                         'marked': {'transliteration': '|R12 iry pa.t', 'translation': '|R12 the noble'}}]
+            elif self.path == '/v1/transliterate':
                 segs = [{'transliteration': 'Dd .n .f', 'marked': None},
                         {'transliteration': 'iry pa.t', 'marked': {'transliteration': '|R12 iry pa.t'}}]
             else:
@@ -687,6 +716,32 @@ def test_single_sign_is_read_as_the_sign_list_reads_it(fake_sebashem):
     for text, reading in (('imAx', 'imAx'), ('F39', 'imAx'), ('\U0001312a', 'imAx'), ('|R1-F39', '|R1 imAx')):
         r = client.post('/api/transliterate', json={'text': text})
         assert r.json()['text'] == reading, text
+    assert not fake_sebashem
+
+
+def test_transliterate_and_translate_line_through_sebashem(fake_sebashem):
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t-|R12-D21'})
+    assert r.status_code == 200, r.text
+    assert r.json() == {'transliteration': 'Dd.n.f |R12 iry pa.t', 'translation': 'He said |R12 the noble'}
+    path, mdc = fake_sebashem[0]
+    assert path == '/v1/pipeline/joint' and mdc.startswith('U6-D21:X1') and '|R12' in mdc
+
+
+def test_transliterate_and_translate_with_an_older_sebashem(fake_sebashem):
+    fake_sebashem.missing.add('/v1/pipeline/joint')
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t'})
+    assert r.status_code == 200, r.text
+    assert [p for p, _ in fake_sebashem] == ['/v1/pipeline/joint', '/v1/pipeline']
+
+
+def test_transliterate_and_translate_single_sign(fake_sebashem):
+    r = client.post('/api/transliterate-translate', json={'text': 'F39'})
+    assert r.json()['transliteration'] == 'imAx'
+    assert fake_sebashem == [('/v1/translate', 'imAx')]
+
+
+def test_transliterate_and_translate_needs_hieroglyphs(fake_sebashem):
+    assert client.post('/api/transliterate-translate', json={'text': '|R12'}).status_code == 422
     assert not fake_sebashem
 
 

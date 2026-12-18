@@ -127,7 +127,19 @@ export async function fetchSignInfo(char: string, signal?: AbortSignal): Promise
  * transliteration); rejects with the server's explanation.
  */
 export async function machineLine(task: 'transliterate' | 'translate', text: string): Promise<string> {
-  const res = await fetch(`/api/${task}`, {
+  return ((await machinePost(`/api/${task}`, text)) as { text: string }).text;
+}
+
+/**
+ * A hieroglyphic line's transliteration (MdC ASCII) and English translation by SebaShem, chosen
+ * together; rejects with the server's explanation.
+ */
+export async function machineTransliterateTranslate(text: string): Promise<{ transliteration: string; translation: string }> {
+  return machinePost('/api/transliterate-translate', text) as Promise<{ transliteration: string; translation: string }>;
+}
+
+async function machinePost(url: string, text: string): Promise<unknown> {
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
@@ -142,5 +154,5 @@ export async function machineLine(task: 'transliterate' | 'translate', text: str
     }
     throw new Error(detail);
   }
-  return ((await res.json()) as { text: string }).text;
+  return res.json();
 }

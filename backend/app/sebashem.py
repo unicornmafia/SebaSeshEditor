@@ -1,7 +1,8 @@
 """Client for SebaShem, the machine transliteration and translation service.
 
-SebaShem turns MdC into a transliteration (/v1/transliterate) and a transliteration into
-English (/v1/translate). The editor asks for one line at a time; SebaShem may divide a line
+SebaShem turns MdC into a transliteration (/v1/transliterate), a transliteration into
+English (/v1/translate), and MdC into both at once (/v1/pipeline/joint, which chooses the
+transliteration and its translation together; /v1/pipeline on a SebaShem without it). The editor asks for one line at a time; SebaShem may divide a line
 into several segments (at '!'), whose results are joined again. Line references (|B276) are
 passed along: SebaShem echoes them in place in its output.
 
@@ -24,9 +25,10 @@ TIMEOUT = 120
 
 
 class SebaShemError(Exception):
-    def __init__(self, message: str, status: int = 502):
+    def __init__(self, message: str, status: int = 502, upstream: int | None = None):
         super().__init__(message)
         self.status = status
+        self.upstream = upstream  # SebaShem's own HTTP status, if it answered
 
 
 def base_url() -> str:
@@ -47,7 +49,7 @@ def _post(path: str, text: str) -> dict:
         if not isinstance(detail, str):
             detail = f'error {err.code}'
         # Its 422 (nothing to translate) is the caller's problem, anything else is the service's.
-        raise SebaShemError(f'SebaShem: {detail}', 422 if err.code == 422 else 502) from None
+        raise SebaShemError(f'SebaShem: {detail}', 422 if err.code == 422 else 502, err.code) from None
     except (urllib.error.URLError, TimeoutError, OSError) as err:
         reason = getattr(err, 'reason', err)
         raise SebaShemError(f'SebaShem is not reachable at {base_url()} ({reason})', 503) from None
@@ -98,13 +100,32 @@ def transliterate(source: str) -> str:
     return join_suffixes(_joined(data['segments'], 'transliteration'))
 
 
-def translate(translit: str) -> str:
-    data = _post('/v1/translate', translit)
-    text = _joined(data['segments'], 'translation')
-    # The model writes lower case; start the sentence with a capital (after any reference).
+def _sentence(text: str) -> str:
+    """The model writes lower case: starts the sentence with a capital (after any reference)."""
     words = text.split(' ')
     for i, word in enumerate(words):
         if word and not word.startswith('|'):
             words[i] = word[0].upper() + word[1:]
             break
     return ' '.join(words)
+
+
+def translate(translit: str) -> str:
+    """A transliteration line's English translation."""
+    return _sentence(_joined(_post('/v1/translate', translit)['segments'], 'translation'))
+
+
+def transliterate_and_translate(source: str) -> tuple[str, str]:
+    """A hieroglyphic line's transliteration (MdC ASCII) and English translation, chosen together."""
+    if reading := _sign_reading(source):
+        return reading, translate(reading)
+    mdc = gardiner_mdc(source)
+    try:
+        data = _post('/v1/pipeline/joint', mdc)
+    except SebaShemError as err:
+        if err.upstream != 404:
+            raise
+        data = _post('/v1/pipeline', mdc)  # an older SebaShem
+    segments = data['segments']
+    return (join_suffixes(_joined(segments, 'transliteration')),
+            _sentence(_joined(segments, 'translation')))

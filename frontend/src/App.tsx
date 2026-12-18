@@ -24,7 +24,7 @@ import { useUndoHistory, type EditKind, type Snapshot } from './history';
 import {
   flowOf, HIERO_FONTS, makeDirection, orientationOf,
   type Direction, type HieroFont, type ExportFormat, type Flow, type Line, type Mode, type Orientation, type RenderResult, type StoredDocument,
-  type GlyphCursor,
+  type GlyphCursor, type MachineTask,
 } from './types';
 
 const SIDEBAR_KEY = 'sebasesh.sidebarOpen';
@@ -843,41 +843,48 @@ export default function App() {
 
   // ------------------------------------------------------------ SebaShem
 
-  const [machineBusy, setMachineBusy] = useState<Set<string>>(() => new Set());
-  /** Puts SebaShem's result in a new line below line `id` (wherever it is by now). */
-  const addMachineLine = (id: string, mode: Mode, text: string) => {
+  /** Lines waiting for SebaShem, and what for. */
+  const [machineBusy, setMachineBusy] = useState<Map<string, MachineTask>>(() => new Map());
+  /** Puts SebaShem's results in new lines below line `id` (wherever it is by now), in order. */
+  const addMachineLines = (id: string, added: { mode: Mode; text: string }[]) => {
     const index = lines.findIndex((l) => l.id === id);
-    if (index < 0) return;
+    if (index < 0 || !added.length) return;
     recordEdit('newline');
-    const line = makeLine(mode, text);
+    const made = added.map(({ mode, text }) => makeLine(mode, text));
     setLines((ls) => {
       const at = ls.findIndex((l) => l.id === id);
-      return [...ls.slice(0, at + 1), line, ...ls.slice(at + 1)];
+      return [...ls.slice(0, at + 1), ...made, ...ls.slice(at + 1)];
     });
-    setActiveIndex((a) => (a > index ? a + 1 : a));
+    setActiveIndex((a) => (a > index ? a + made.length : a));
   };
   // The request finishes after later renders: use the latest state then.
-  const addMachineLineRef = useRef(addMachineLine);
-  addMachineLineRef.current = addMachineLine;
+  const addMachineLinesRef = useRef(addMachineLines);
+  addMachineLinesRef.current = addMachineLines;
 
-  /** A hieroglyphic line's transliteration, or a transliteration line's translation, by SebaShem. */
-  const machineLine = (index: number) => {
+  /**
+   * SebaShem on line `index`: 'transliterate' a hieroglyphic line, 'translate' a transliteration
+   * line, or 'both': a hieroglyphic line's transliteration and translation, as two new lines.
+   */
+  const machineLine = (index: number, task: MachineTask) => {
     const line = lines[index];
     if (!line?.source.trim() || machineBusy.has(line.id)) return;
-    const transliterate = line.mode === 'hiero';
-    if (!transliterate && line.mode !== 'translit') return;
+    if (line.mode !== (task === 'translate' ? 'translit' : 'hiero')) return;
     const busy = (on: boolean) => setMachineBusy((b) => {
-      const next = new Set(b);
-      if (on) next.add(line.id);
+      const next = new Map(b);
+      if (on) next.set(line.id, task);
       else next.delete(line.id);
       return next;
     });
     busy(true);
-    api.machineLine(transliterate ? 'transliterate' : 'translate', line.source)
-      .then((text) => addMachineLineRef.current(line.id, transliterate ? 'translit' : 'latin', text))
+    const request: Promise<{ mode: Mode; text: string }[]> = task === 'both'
+      ? api.machineTransliterateTranslate(line.source).then((r) => [
+        { mode: 'translit', text: r.transliteration }, { mode: 'latin', text: r.translation }])
+      : api.machineLine(task, line.source).then((text) => [{ mode: task === 'transliterate' ? 'translit' : 'latin', text }]);
+    request
+      .then((added) => addMachineLinesRef.current(line.id, added))
       .catch((err) => notify({
         kind: 'danger',
-        title: transliterate ? 'Could not transliterate the line' : 'Could not translate the line',
+        title: task === 'transliterate' ? 'Could not transliterate the line' : 'Could not translate the line',
         details: [(err as Error).message],
       }))
       .finally(() => busy(false));
