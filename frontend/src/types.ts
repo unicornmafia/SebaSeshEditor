@@ -3,6 +3,30 @@ export type Mode = 'hiero' | 'translit' | 'latin' | 'bold' | 'italic';
 /** What SebaShem does with a line: transliterate (hieroglyphs), translate (a transliteration), or both (hieroglyphs). */
 export type MachineTask = 'transliterate' | 'translate' | 'both';
 
+/**
+ * How SebaShem made a line: what it was asked to do, whether the transliteration and translation
+ * were chosen together (/v1/pipeline/joint), and the text it gave, so an edit shows.
+ */
+export interface MachineOrigin {
+  task: MachineTask;
+  joint: boolean;
+  text: string;
+}
+
+/**
+ * SebaShem's choices for the lines it put directly below a line: each option holds the texts of
+ * those lines in order (a transliteration, a translation, or both), best first; `index` is the
+ * one showing. They can be switched only while those lines are still directly below, unedited,
+ * and this line still has the text they were made from (`source`); see machine.ts.
+ */
+export interface MachineChoices {
+  task: MachineTask;
+  joint: boolean;
+  source: string;
+  options: string[][];
+  index: number;
+}
+
 /** Writing direction of a hieroglyphic line: h(orizontal)/v(ertical) + lr/rl. Default 'hlr'. */
 export type Direction = 'hlr' | 'hrl' | 'vlr' | 'vrl';
 export type Orientation = 'h' | 'v';
@@ -50,6 +74,10 @@ export interface Line {
   fontsize?: number;
   /** Writing direction of a hieroglyphic line; undefined means 'hlr'. */
   direction?: Direction;
+  /** Set when SebaShem made the line. */
+  origin?: MachineOrigin;
+  /** SebaShem's other choices for the lines it put below this one. */
+  choices?: MachineChoices;
   /** Latest server result for `source` (hieroglyphic lines only). */
   result?: RenderResult;
   /** Unicode of the last source that could be rendered; what the display box shows. */
@@ -70,7 +98,10 @@ export type GlyphCursor =
 
 export interface StoredDocument {
   fontsize: number;
-  lines: { mode: Mode; source: string; fontsize?: number; direction?: Direction }[];
+  lines: {
+    mode: Mode; source: string; fontsize?: number; direction?: Direction;
+    origin?: MachineOrigin; choices?: MachineChoices;
+  }[];
   /** File name the document is saved (or will be saved) under; absent for an untitled document. */
   name?: string;
   /** Hash of the content when last saved to a file (see files.ts), to show unsaved changes. */

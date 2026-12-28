@@ -646,6 +646,7 @@ def fake_sebashem(monkeypatch):
 
     sent = Sent()
     sent.missing = missing = set()
+    sent.bodies = []  # the whole requests
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -654,6 +655,7 @@ def fake_sebashem(monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             sent.append((self.path, body['text']))
+            sent.bodies.append(body)
             if self.path in missing:
                 data = json.dumps({'detail': 'Not Found'}).encode()
                 self.send_response(404)
@@ -666,11 +668,23 @@ def fake_sebashem(monkeypatch):
                 segs = [{'transliteration': 'Dd .n .f', 'translation': 'he said', 'marked': None},
                         {'transliteration': 'iry pa.t', 'translation': 'the noble',
                          'marked': {'transliteration': '|R12 iry pa.t', 'translation': '|R12 the noble'}}]
+                if self.path == '/v1/pipeline/joint':
+                    segs[0]['candidates'] = [
+                        {'transliteration': 'Dd .n .f', 'translation': 'he said', 'marked': None},
+                        {'transliteration': 'Dd .in .f', 'translation': 'so he said', 'marked': None}]
+                    segs[1]['candidates'] = [
+                        {'transliteration': 'iry pa.t', 'translation': 'the noble',
+                         'marked': {'transliteration': '|R12 iry pa.t', 'translation': '|R12 the noble'}}]
             elif self.path == '/v1/transliterate':
-                segs = [{'transliteration': 'Dd .n .f', 'marked': None},
-                        {'transliteration': 'iry pa.t', 'marked': {'transliteration': '|R12 iry pa.t'}}]
+                segs = [{'transliteration': 'Dd .n .f', 'marked': None,
+                         'alternatives': [{'text': 'Dd .n .f', 'marked': None}, {'text': 'Dd .in .f', 'marked': None}]},
+                        {'transliteration': 'iry pa.t', 'marked': {'transliteration': '|R12 iry pa.t'},
+                         'alternatives': [{'text': 'iry pa.t', 'marked': '|R12 iry pa.t'}]}]
             else:
-                segs = [{'translation': 'he said', 'marked': {'translation': '|R12 he said'}}]
+                segs = [{'translation': 'he said', 'marked': {'translation': '|R12 he said'},
+                         'alternatives': [{'text': 'he said', 'marked': '|R12 he said'},
+                                          {'text': 'he spoke', 'marked': '|R12 he spoke'},
+                                          {'text': 'He said.', 'marked': '|R12 He said.'}]}]
             data = json.dumps({'segments': segs}).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -692,6 +706,9 @@ def test_transliterate_line_through_sebashem(fake_sebashem):
     assert r.json()['text'] == 'Dd.n.f |R12 iry pa.t'
     path, mdc = fake_sebashem[0]
     assert path == '/v1/transliterate' and '|R12' in mdc and '𓂋' not in mdc
+    # The ten best: each segment's alternatives, combined into whole lines.
+    assert fake_sebashem.bodies[0]['alternatives'] == 10
+    assert r.json()['alternatives'] == ['Dd.n.f |R12 iry pa.t', 'Dd.in.f |R12 iry pa.t']
 
 
 def test_translate_line_through_sebashem(fake_sebashem):
@@ -699,6 +716,8 @@ def test_translate_line_through_sebashem(fake_sebashem):
     assert r.status_code == 200, r.text
     assert r.json()['text'] == '|R12 He said'
     assert fake_sebashem == [('/v1/translate', '|R12 Dd.n=f')]
+    # Translations that differ only in case or final punctuation are offered once.
+    assert r.json()['alternatives'] == ['|R12 He said', '|R12 He spoke']
 
 
 def test_sebashem_unreachable(monkeypatch):
@@ -716,13 +735,19 @@ def test_single_sign_is_read_as_the_sign_list_reads_it(fake_sebashem):
     for text, reading in (('imAx', 'imAx'), ('F39', 'imAx'), ('\U0001312a', 'imAx'), ('|R1-F39', '|R1 imAx')):
         r = client.post('/api/transliterate', json={'text': text})
         assert r.json()['text'] == reading, text
+        assert r.json()['alternatives'] == [reading]
     assert not fake_sebashem
 
 
 def test_transliterate_and_translate_line_through_sebashem(fake_sebashem):
     r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t-|R12-D21'})
     assert r.status_code == 200, r.text
-    assert r.json() == {'transliteration': 'Dd.n.f |R12 iry pa.t', 'translation': 'He said |R12 the noble'}
+    data = r.json()
+    assert (data['transliteration'], data['translation']) == ('Dd.n.f |R12 iry pa.t', 'He said |R12 the noble')
+    assert data['joint'] is True
+    assert data['alternatives'] == [
+        {'transliteration': 'Dd.n.f |R12 iry pa.t', 'translation': 'He said |R12 the noble'},
+        {'transliteration': 'Dd.in.f |R12 iry pa.t', 'translation': 'So he said |R12 the noble'}]
     path, mdc = fake_sebashem[0]
     assert path == '/v1/pipeline/joint' and mdc.startswith('U6-D21:X1') and '|R12' in mdc
 
@@ -732,12 +757,18 @@ def test_transliterate_and_translate_with_an_older_sebashem(fake_sebashem):
     r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t'})
     assert r.status_code == 200, r.text
     assert [p for p, _ in fake_sebashem] == ['/v1/pipeline/joint', '/v1/pipeline']
+    assert r.json()['joint'] is False
+    assert r.json()['alternatives'] == [{'transliteration': 'Dd.n.f |R12 iry pa.t',
+                                         'translation': 'He said |R12 the noble'}]
 
 
 def test_transliterate_and_translate_single_sign(fake_sebashem):
     r = client.post('/api/transliterate-translate', json={'text': 'F39'})
     assert r.json()['transliteration'] == 'imAx'
     assert fake_sebashem == [('/v1/translate', 'imAx')]
+    # The sign's reading with each of the translations; not a joint choice.
+    assert r.json()['joint'] is False
+    assert [p['transliteration'] for p in r.json()['alternatives']] == ['imAx', 'imAx']
 
 
 def test_transliterate_and_translate_needs_hieroglyphs(fake_sebashem):

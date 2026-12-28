@@ -121,21 +121,35 @@ export async function fetchSignInfo(char: string, signal?: AbortSignal): Promise
   return ((await res.json()) as { info: string }).info;
 }
 
-/**
- * Machine transliteration of a hieroglyphic line, or translation of a transliteration line,
- * by SebaShem (through the server). Resolves to the new line's text (MdC ASCII for a
- * transliteration); rejects with the server's explanation.
- */
-export async function machineLine(task: 'transliterate' | 'translate', text: string): Promise<string> {
-  return ((await machinePost(`/api/${task}`, text)) as { text: string }).text;
+/** SebaShem's text for a line, and its choices for it (best first; the first is `text`). */
+export interface MachineText {
+  text: string;
+  alternatives: string[];
 }
 
 /**
- * A hieroglyphic line's transliteration (MdC ASCII) and English translation by SebaShem, chosen
- * together; rejects with the server's explanation.
+ * Machine transliteration of a hieroglyphic line, or translation of a transliteration line,
+ * by SebaShem (through the server): the new line's text (MdC ASCII for a transliteration) and
+ * its alternatives. Rejects with the server's explanation.
  */
-export async function machineTransliterateTranslate(text: string): Promise<{ transliteration: string; translation: string }> {
-  return machinePost('/api/transliterate-translate', text) as Promise<{ transliteration: string; translation: string }>;
+export async function machineLine(task: 'transliterate' | 'translate', text: string): Promise<MachineText> {
+  const r = (await machinePost(`/api/${task}`, text)) as Partial<MachineText> & { text: string };
+  return { text: r.text, alternatives: r.alternatives?.length ? r.alternatives : [r.text] };
+}
+
+export interface MachinePair {
+  transliteration: string;
+  translation: string;
+}
+
+/**
+ * A hieroglyphic line's transliteration (MdC ASCII) and English translation by SebaShem, the
+ * other pairs it offers (best first; the first is this pair), and whether it chose them together
+ * (`joint`). Rejects with the server's explanation.
+ */
+export async function machineTransliterateTranslate(text: string): Promise<MachinePair & { alternatives: MachinePair[]; joint: boolean }> {
+  const r = (await machinePost('/api/transliterate-translate', text)) as MachinePair & { alternatives?: MachinePair[]; joint?: boolean };
+  return { ...r, alternatives: r.alternatives?.length ? r.alternatives : [r], joint: r.joint ?? false };
 }
 
 async function machinePost(url: string, text: string): Promise<unknown> {

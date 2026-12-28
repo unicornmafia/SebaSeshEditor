@@ -592,6 +592,37 @@ body {
 .line-actions:has(.fa-spinner) {
   visibility: visible;
 }
+/* A line SebaShem made, while it is still as made: a robot, green when the
+   transliteration and translation were chosen together (joint). */
+.machine-mark {
+  display: inline-flex;
+  margin-left: 10px;
+  vertical-align: middle;
+  align-items: center;
+  gap: 3px;
+  color: #6c8aa8;
+  font-size: 0.75rem;
+  user-select: none;
+}
+.machine-mark.joint {
+  color: #2f9e44;
+}
+/* Stepping through SebaShem's choices for the lines below. */
+.choice-arrows {
+  display: inline-flex;
+  align-items: center;
+}
+.choice-arrows .btn {
+  padding: 2px 3px;
+}
+.choice-count {
+  font-size: 0.75rem;
+  color: #6c8aa8;
+  min-width: 2.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
 .machine-glyph {
   font-family: 'Times New Roman', serif;
   font-weight: 700;
@@ -1091,4 +1122,14 @@ body {
 }
 .picker-search .form-control {
   padding-left: 28px;
+}
+
+/* The mark stays beside a line SebaShem made while the line is edited in place. */
+.line-content:has(> .inline-text-editor) {
+  display: flex;
+  align-items: center;
+}
+.line-content > .inline-text-editor {
+  flex: 1 1 auto;
+  min-width: 0;
 }

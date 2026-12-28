@@ -10,6 +10,7 @@ import Sidebar from './components/Sidebar';
 import GlyphPicker from './components/GlyphPicker';
 import LoadingOverlay from './components/LoadingOverlay';
 import { asciiToUnicode } from './translit';
+import { machineModes, switchChoice } from './machine';
 import Toolbar, { stepFontsize } from './components/Toolbar';
 import { loadTabView, openTabDocument, saveTabDocument, saveTabView } from './storage';
 import { copyAsImage } from './clipboard';
@@ -24,7 +25,7 @@ import { useUndoHistory, type EditKind, type Snapshot } from './history';
 import {
   flowOf, HIERO_FONTS, makeDirection, orientationOf,
   type Direction, type HieroFont, type ExportFormat, type Flow, type Line, type Mode, type Orientation, type RenderResult, type StoredDocument,
-  type GlyphCursor, type MachineTask,
+  type GlyphCursor, type MachineChoices, type MachineTask,
 } from './types';
 
 const SIDEBAR_KEY = 'sebasesh.sidebarOpen';
@@ -54,7 +55,7 @@ function initialState(): { lines: Line[]; fontsize: number; name?: string; saved
   const stored = tabDocument.doc && tabDocument.doc.lines.length > 0 ? tabDocument.doc : null;
   if (!stored) return { lines: [makeLine()], fontsize: DEFAULT_FONTSIZE };
   return {
-    lines: stored.lines.map((l) => makeLine(l.mode, l.source, l.fontsize, l.direction)),
+    lines: stored.lines.map((l) => ({ ...makeLine(l.mode, l.source, l.fontsize, l.direction), origin: l.origin, choices: l.choices })),
     fontsize: stored.fontsize || DEFAULT_FONTSIZE,
     name: stored.name,
     savedHash: stored.savedHash,
@@ -80,11 +81,13 @@ function loadSidebarOpen(): boolean {
 
 const toStored = (lines: Line[], fontsize: number): StoredDocument => ({
   fontsize,
-  lines: lines.map(({ mode, source, fontsize: size, direction }) => ({
+  lines: lines.map(({ mode, source, fontsize: size, direction, origin, choices }) => ({
     mode,
     source,
     ...(size ? { fontsize: size } : {}),
     ...(direction && direction !== 'hlr' ? { direction } : {}),
+    ...(origin ? { origin } : {}),
+    ...(choices ? { choices } : {}),
   })),
 });
 
@@ -845,15 +848,20 @@ export default function App() {
 
   /** Lines waiting for SebaShem, and what for. */
   const [machineBusy, setMachineBusy] = useState<Map<string, MachineTask>>(() => new Map());
-  /** Puts SebaShem's results in new lines below line `id` (wherever it is by now), in order. */
-  const addMachineLines = (id: string, added: { mode: Mode; text: string }[]) => {
+  /**
+   * Puts SebaShem's first choice in new lines below line `id` (wherever it is by now), marked as
+   * SebaShem's, and keeps all its choices on line `id` so they can be switched.
+   */
+  const addMachineLines = (id: string, choices: MachineChoices) => {
     const index = lines.findIndex((l) => l.id === id);
-    if (index < 0 || !added.length) return;
+    const first = choices.options[0];
+    if (index < 0 || !first?.length) return;
     recordEdit('newline');
-    const made = added.map(({ mode, text }) => makeLine(mode, text));
+    const { task, joint } = choices;
+    const made = machineModes(task).map((mode, k) => ({ ...makeLine(mode, first[k]), origin: { task, joint, text: first[k] } }));
     setLines((ls) => {
       const at = ls.findIndex((l) => l.id === id);
-      return [...ls.slice(0, at + 1), ...made, ...ls.slice(at + 1)];
+      return [...ls.slice(0, at), { ...ls[at], choices }, ...made, ...ls.slice(at + 1)];
     });
     setActiveIndex((a) => (a > index ? a + made.length : a));
   };
@@ -876,18 +884,31 @@ export default function App() {
       return next;
     });
     busy(true);
-    const request: Promise<{ mode: Mode; text: string }[]> = task === 'both'
-      ? api.machineTransliterateTranslate(line.source).then((r) => [
-        { mode: 'translit', text: r.transliteration }, { mode: 'latin', text: r.translation }])
-      : api.machineLine(task, line.source).then((text) => [{ mode: task === 'transliterate' ? 'translit' : 'latin', text }]);
+    const source = line.source;
+    const request: Promise<MachineChoices> = task === 'both'
+      ? api.machineTransliterateTranslate(source).then((r) => ({
+        task, joint: r.joint, source, index: 0,
+        options: r.alternatives.map((p) => [p.transliteration, p.translation]),
+      }))
+      : api.machineLine(task, source).then((r) => ({
+        task, joint: false, source, index: 0, options: r.alternatives.map((text) => [text]),
+      }));
     request
-      .then((added) => addMachineLinesRef.current(line.id, added))
+      .then((choices) => addMachineLinesRef.current(line.id, choices))
       .catch((err) => notify({
         kind: 'danger',
         title: task === 'transliterate' ? 'Could not transliterate the line' : 'Could not translate the line',
         details: [(err as Error).message],
       }))
       .finally(() => busy(false));
+  };
+
+  /** Puts SebaShem's choice `to` for line `index` in place of the lines it put below it. */
+  const chooseMachine = (index: number, to: number) => {
+    const next = switchChoice(lines, index, to);
+    if (next === lines) return;
+    recordEdit('choice');
+    setLines(next);
   };
 
   const deleteLine = (index: number) => {
@@ -1614,6 +1635,7 @@ export default function App() {
               onDelete={deleteLine}
               onCopy={copyLine}
               onMachine={machineLine}
+              onChoice={chooseMachine}
               machineBusy={machineBusy}
               matchIds={matchIds}
               highlight={findOpen && findScope !== 'hiero' ? findQuery.text : ''}

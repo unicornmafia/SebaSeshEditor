@@ -133,17 +133,19 @@ class MachineRequest(BaseModel):
 
 class MachineResponse(BaseModel):
     text: str
+    # The text and SebaShem's other choices for it, best first.
+    alternatives: list[str] = []
     warnings: list[str] = []
 
 
-def _sebashem(call, text: str) -> str:
+def _sebashem(call, text: str) -> MachineResponse:
     try:
         result = call(text)
     except sebashem.SebaShemError as err:
         raise HTTPException(err.status, str(err)) from None
-    if not result:
+    if not result.text:
         raise HTTPException(422, 'SebaShem returned nothing for this line')
-    return result
+    return MachineResponse(text=result.text, alternatives=[t for t in result.alternatives if t] or [result.text])
 
 
 @app.post('/api/transliterate', response_model=MachineResponse)
@@ -151,7 +153,7 @@ def machine_transliterate(req: MachineRequest):
     """A hieroglyphic line's transliteration by SebaShem (as MdC ASCII, like a transliteration line)."""
     if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to transliterate')
-    return MachineResponse(text=_sebashem(sebashem.transliterate, req.text))
+    return _sebashem(sebashem.transliterate, req.text)
 
 
 @app.post('/api/translate', response_model=MachineResponse)
@@ -159,12 +161,19 @@ def machine_translate(req: MachineRequest):
     """A transliteration line's English translation by SebaShem."""
     if not req.text.strip():
         raise HTTPException(422, 'This line has no transliteration to translate')
-    return MachineResponse(text=_sebashem(sebashem.translate, req.text))
+    return _sebashem(sebashem.translate, req.text)
 
 
-class PipelineResponse(BaseModel):
+class PipelinePair(BaseModel):
     transliteration: str
     translation: str
+
+
+class PipelineResponse(PipelinePair):
+    # The pair and SebaShem's other pairs, best first.
+    alternatives: list[PipelinePair] = []
+    # Chosen together by /v1/pipeline/joint (false: an older SebaShem's /v1/pipeline, or a single sign).
+    joint: bool = False
 
 
 @app.post('/api/transliterate-translate', response_model=PipelineResponse)
@@ -173,12 +182,16 @@ def machine_pipeline(req: MachineRequest):
     if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to translate')
     try:
-        translit, translation = sebashem.transliterate_and_translate(req.text)
+        result = sebashem.transliterate_and_translate(req.text)
     except sebashem.SebaShemError as err:
         raise HTTPException(err.status, str(err)) from None
-    if not translit or not translation:
+    if not result.transliteration or not result.translation:
         raise HTTPException(422, 'SebaShem returned nothing for this line')
-    return PipelineResponse(transliteration=translit, translation=translation)
+    pairs = [PipelinePair(transliteration=t, translation=e) for t, e in result.alternatives if t and e]
+    return PipelineResponse(transliteration=result.transliteration, translation=result.translation,
+                            alternatives=pairs or [PipelinePair(transliteration=result.transliteration,
+                                                                translation=result.translation)],
+                            joint=result.joint)
 
 
 @app.get('/api/health')

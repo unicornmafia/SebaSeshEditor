@@ -6,6 +6,10 @@ transliteration and its translation together; /v1/pipeline on a SebaShem without
 into several segments (at '!'), whose results are joined again. Line references (|B276) are
 passed along: SebaShem echoes them in place in its output.
 
+Each answer comes with up to ALTERNATIVES other readings or translations, best first (the
+first is the answer itself), so the editor can offer them in its place. A SebaShem that
+cannot give alternatives gives only the answer.
+
 The service's address is SEBASHEM_URL (default http://localhost:8000).
 """
 
@@ -14,6 +18,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 
 from hieropy import uninames
 
@@ -22,6 +27,8 @@ from .documents import Line, join_suffixes, line_to_mdc
 from .translit import unicode_to_ascii
 
 TIMEOUT = 120
+# Alternatives asked for: SebaShem's ten best.
+ALTERNATIVES = 10
 
 
 class SebaShemError(Exception):
@@ -35,8 +42,8 @@ def base_url() -> str:
     return os.environ.get('SEBASHEM_URL', 'http://localhost:8000').rstrip('/')
 
 
-def _post(path: str, text: str) -> dict:
-    req = urllib.request.Request(base_url() + path, data=json.dumps({'text': text}).encode(),
+def _post(path: str, text: str, **options) -> dict:
+    req = urllib.request.Request(base_url() + path, data=json.dumps({'text': text, **options}).encode(),
                                  headers={'Content-Type': 'application/json'}, method='POST')
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
@@ -57,7 +64,48 @@ def _post(path: str, text: str) -> dict:
 
 def _joined(segments: list[dict], field: str) -> str:
     """The segments' results, each with its line references in place when it has any."""
-    return ' '.join((seg.get('marked') or {}).get(field) or seg[field] for seg in segments).strip()
+    return ' '.join(_marked(seg, field) for seg in segments).strip()
+
+
+def _marked(item: dict, field: str) -> str:
+    """A result (a segment or a candidate), with its line references in place when it has any."""
+    return (item.get('marked') or {}).get(field) or item[field]
+
+
+def _combined(options: list[list], key=lambda option: option) -> list:
+    """Whole-line options from each segment's options (best first): the k-th option takes each
+    segment's k-th, or its last when it has fewer. Repeats (by `key`) are left out."""
+    combined, seen = [], set()
+    for k in range(max(map(len, options), default=0)):
+        parts = [opts[min(k, len(opts) - 1)] for opts in options]
+        option = ' '.join(parts) if isinstance(parts[0], str) else tuple(' '.join(p) for p in zip(*parts))
+        if key(option) not in seen:
+            seen.add(key(option))
+            combined.append(option)
+    return combined[:ALTERNATIVES]
+
+
+def _segment_options(seg: dict, field: str) -> list[str]:
+    """A segment's result followed by its alternatives (with line references in place)."""
+    first = _marked(seg, field)
+    return [first, *(a.get('marked') or a['text'] for a in seg.get('alternatives') or [])]
+
+
+@dataclass
+class Result:
+    """SebaShem's text for a line and its alternatives, best first (the first is `text`)."""
+    text: str
+    alternatives: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PipelineResult:
+    """A transliteration and its translation, the alternative pairs (best first, the first is
+    this pair), and whether SebaShem chose them together (/v1/pipeline/joint)."""
+    transliteration: str
+    translation: str
+    alternatives: list[tuple[str, str]] = field(default_factory=list)
+    joint: bool = False
 
 
 # A sign name in MdC; not a reference (|R1), a modifier (\\R90) or a command ($r, #b).
@@ -92,12 +140,14 @@ def _sign_reading(source: str) -> str | None:
     return ' '.join('|' + p.ref if p.ref is not None else reading for p in interp.parts)
 
 
-def transliterate(source: str) -> str:
-    """A hieroglyphic line's transliteration (MdC ASCII)."""
+def transliterate(source: str) -> Result:
+    """A hieroglyphic line's transliteration (MdC ASCII) and its alternatives."""
     if reading := _sign_reading(source):
-        return reading
-    data = _post('/v1/transliterate', gardiner_mdc(source))
-    return join_suffixes(_joined(data['segments'], 'transliteration'))
+        return Result(reading, [reading])
+    data = _post('/v1/transliterate', gardiner_mdc(source), alternatives=ALTERNATIVES)
+    options = _combined([[join_suffixes(t) for t in _segment_options(seg, 'transliteration')]
+                         for seg in data['segments']])
+    return Result(options[0] if options else '', options)
 
 
 def _sentence(text: str) -> str:
@@ -110,22 +160,41 @@ def _sentence(text: str) -> str:
     return ' '.join(words)
 
 
-def translate(translit: str) -> str:
-    """A transliteration line's English translation."""
-    return _sentence(_joined(_post('/v1/translate', translit)['segments'], 'translation'))
+def _english_key(text: str) -> str:
+    """Translations that differ only in case or final punctuation are the same choice."""
+    return text.lower().rstrip(' .,;:')
 
 
-def transliterate_and_translate(source: str) -> tuple[str, str]:
-    """A hieroglyphic line's transliteration (MdC ASCII) and English translation, chosen together."""
+def translate(translit: str) -> Result:
+    """A transliteration line's English translation and its alternatives."""
+    segments = _post('/v1/translate', translit, alternatives=ALTERNATIVES)['segments']
+    options = _combined([_segment_options(seg, 'translation') for seg in segments], lambda t: _english_key(t))
+    options = [_sentence(t) for t in options]
+    return Result(options[0] if options else '', options)
+
+
+def _pair_options(seg: dict) -> list[tuple[str, str]]:
+    """A joint segment's chosen pair followed by the other pairs it compared."""
+    first = (_marked(seg, 'transliteration'), _marked(seg, 'translation'))
+    return [first, *((_marked(c, 'transliteration'), _marked(c, 'translation')) for c in seg.get('candidates') or [])]
+
+
+def transliterate_and_translate(source: str) -> PipelineResult:
+    """A hieroglyphic line's transliteration (MdC ASCII) and English translation, chosen together,
+    with the other pairs SebaShem compared."""
     if reading := _sign_reading(source):
-        return reading, translate(reading)
+        english = translate(reading)
+        return PipelineResult(reading, english.text, [(reading, e) for e in english.alternatives])
     mdc = gardiner_mdc(source)
+    joint = True
     try:
         data = _post('/v1/pipeline/joint', mdc)
     except SebaShemError as err:
         if err.upstream != 404:
             raise
-        data = _post('/v1/pipeline', mdc)  # an older SebaShem
-    segments = data['segments']
-    return (join_suffixes(_joined(segments, 'transliteration')),
-            _sentence(_joined(segments, 'translation')))
+        data, joint = _post('/v1/pipeline', mdc), False  # an older SebaShem
+    pairs = _combined([_pair_options(seg) for seg in data['segments']], lambda p: (p[0], _english_key(p[1])))
+    pairs = [(join_suffixes(t), _sentence(e)) for t, e in pairs]
+    if not pairs:
+        return PipelineResult('', '', [], joint)
+    return PipelineResult(*pairs[0], pairs, joint)

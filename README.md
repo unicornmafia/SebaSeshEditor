@@ -118,6 +118,19 @@ Line references (`|R12`) are kept in place. A line of a single sign gets the sig
 reading, as the sign panel lists it (`F39` -> `imAx`), without asking SebaShem; other lines go to
 SebaShem with every sign as its Gardiner code (`imAx` -> `F39`), since it knows only a few
 phonetic codes. SebaShem reads known single words from its dictionaries rather than its models.
+
+Lines SebaShem made carry a small robot after their text. It is green when the transliteration
+and translation were chosen together by `/v1/pipeline/joint` (not on an older SebaShem, or for a
+single sign); hovering over it says *Transliterated*, *Translated* or *Joint translated*. The document keeps this with each line (`origin`: the task, whether it was joint,
+and the text SebaShem gave).
+
+After a SebaShem button is used, ‹ › arrows and a counter (`1/10`) appear after it: they step
+through SebaShem's ten best choices, putting each in place of the line it added (or the two lines,
+for the translate button on a hieroglyphic line). Translations that differ only in case or final
+punctuation are offered once. The arrows, and the robots on those lines, go away as soon as those
+lines are edited, moved, or no longer directly below, or the line itself is changed; undo brings
+them back. The choices are kept
+with the line they came from (`choices`).
 The editor's server calls SebaShem (the browser never
 does), at `SEBASHEM_URL`: by default `http://localhost:8000`, and in `docker-compose.yml`
 `http://host.docker.internal:8000`, a SebaShem running on the host (`docker compose up` in

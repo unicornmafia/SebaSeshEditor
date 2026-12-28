@@ -14,7 +14,7 @@ export interface Snapshot {
 }
 
 /** Kinds of edits; consecutive 'type' edits to the same line are merged into one undo step. */
-export type EditKind = 'type' | 'insert' | 'mode' | 'newline' | 'delete' | 'move' | 'fontsize' | 'direction' | 'new' | 'import';
+export type EditKind = 'type' | 'insert' | 'mode' | 'newline' | 'delete' | 'move' | 'fontsize' | 'direction' | 'new' | 'import' | 'choice';
 
 /**
  * Undo/redo of whole-document snapshots. Lines are immutable objects, so a snapshot

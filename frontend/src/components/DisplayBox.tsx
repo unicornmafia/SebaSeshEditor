@@ -1,7 +1,8 @@
 import { Fragment, forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { splitMatches } from '../search';
 import { asciiToUnicode } from '../translit';
-import { HIERO_FONTS, type Direction, type GlyphCursor, type HieroFont, type Line, type MachineTask, type RenderPart } from '../types';
+import { HIERO_FONTS, type Direction, type GlyphCursor, type HieroFont, type Line, type MachineChoices, type MachineTask, type RenderPart } from '../types';
+import { choiceNoun, choicesLive, machineLive, originTitle } from '../machine';
 import HieroGlyphs from './HieroGlyphs';
 import OmniGlyphs from './OmniGlyphs';
 
@@ -20,6 +21,8 @@ interface Props {
    * a new line below; or ('both') a hieroglyphic line's transliteration and translation, as two.
    */
   onMachine: (index: number, task: MachineTask) => void;
+  /** Puts SebaShem's choice `to` for line `index` in place of the lines it put below it. */
+  onChoice: (index: number, to: number) => void;
   /** Lines waiting for SebaShem, and what for. */
   machineBusy: Map<string, MachineTask>;
   /** Lines matching the search, and the text to mark in text lines. */
@@ -64,7 +67,7 @@ export const TEXT_SCALE = 0.5;
 
 /** The main window. Lines carry data-line-id so a text selection can be mapped back to lines. */
 const DisplayBox = forwardRef<HTMLDivElement, Props>(function DisplayBox(
-  { lines, activeIndex, selectedIds, fontsize, hieroFont, onLineClick, onMove, onDelete, onCopy, onMachine, machineBusy, matchIds, highlight = '',
+  { lines, activeIndex, selectedIds, fontsize, hieroFont, onLineClick, onMove, onDelete, onCopy, onMachine, onChoice, machineBusy, matchIds, highlight = '',
     glyphCursor, onItemDown, onItemEnter, onGapDown, onReorder, textEditorRef, onTextChange, onTextKeyDown, onTextPaste },
   ref,
 ) {
@@ -159,6 +162,10 @@ const DisplayBox = forwardRef<HTMLDivElement, Props>(function DisplayBox(
         if (drag && drag.at === lines.length && i === lines.length - 1) classes.push('drop-after');
         // Right-to-left hieroglyphic lines are set flush right, as in JSesh.
         if (line.mode === 'hiero' && line.direction?.endsWith('rl')) classes.push('rtl');
+        // SebaShem's choices for the lines below, while they can still replace them.
+        const choices = choicesLive(lines, i) ? line.choices : undefined;
+        const arrows = (task: MachineTask) => choices?.task === task
+          && <ChoiceArrows choices={choices} onChoice={(to) => onChoice(i, to)} />;
         return (
           <div
             key={line.id}
@@ -193,6 +200,7 @@ const DisplayBox = forwardRef<HTMLDivElement, Props>(function DisplayBox(
                   highlight={matchIds?.has(line.id) ? highlight : ''}
                   glyphs={active ? { cursor: glyphCursor?.lineId === line.id ? glyphCursor : null, onItemDown, onItemEnter, onGapDown } : null} />
               )}
+              {machineLive(lines, i) && <MachineMark line={line} />}
             </div>
             <div className="line-actions" onClick={(e) => e.stopPropagation()}>
               <button type="button" className="btn btn-sm btn-link" onClick={() => onCopy(i)}
@@ -204,10 +212,12 @@ const DisplayBox = forwardRef<HTMLDivElement, Props>(function DisplayBox(
                 <MachineButton task="transliterate" busy={machineBusy.get(line.id)} disabled={!line.source.trim()}
                   onClick={() => onMachine(i, 'transliterate')} />
               )}
+              {line.mode === 'hiero' && arrows('transliterate')}
               {(line.mode === 'hiero' || line.mode === 'translit') && (
                 <MachineButton task={line.mode === 'hiero' ? 'both' : 'translate'} busy={machineBusy.get(line.id)}
                   disabled={!line.source.trim()} onClick={() => onMachine(i, line.mode === 'hiero' ? 'both' : 'translate')} />
               )}
+              {arrows(line.mode === 'hiero' ? 'both' : 'translate')}
               <button type="button" className="btn btn-sm btn-link" title="Move up" disabled={i === 0} onClick={() => onMove(i, -1)}>
                 <i className="fa-solid fa-arrow-up" />
               </button>
@@ -388,6 +398,35 @@ const MACHINE_BUTTONS: Record<MachineTask, { title: string; label: string }> = {
     label: 'Transliterate and translate line',
   },
 };
+
+/** On a line SebaShem made: a robot, green when it chose the transliteration and translation together. */
+function MachineMark({ line }: { line: Line }) {
+  const title = originTitle(line);
+  return (
+    <span className={`machine-mark${line.origin?.joint ? ' joint' : ''}`} title={title} aria-label={title}>
+      <i className="fa-solid fa-robot" />
+    </span>
+  );
+}
+
+/** Arrows to step through SebaShem's choices for the lines below, with which one is showing. */
+function ChoiceArrows({ choices, onChoice }: { choices: MachineChoices; onChoice: (to: number) => void }) {
+  const { index, options } = choices;
+  const noun = choiceNoun(choices);
+  return (
+    <span className="choice-arrows">
+      <button type="button" className="btn btn-sm btn-link" disabled={index === 0} onClick={() => onChoice(index - 1)}
+        title={`Previous ${noun} (${index} of ${options.length})`} aria-label={`Previous ${noun}`}>
+        <i className="fa-solid fa-chevron-left" />
+      </button>
+      <span className="choice-count" title={`SebaShem's choice ${index + 1} of ${options.length}`}>{index + 1}/{options.length}</span>
+      <button type="button" className="btn btn-sm btn-link" disabled={index === options.length - 1} onClick={() => onChoice(index + 1)}
+        title={`Next ${noun} (${index + 2} of ${options.length})`} aria-label={`Next ${noun}`}>
+        <i className="fa-solid fa-chevron-right" />
+      </button>
+    </span>
+  );
+}
 
 /** A SebaShem button: its spinner while the line waits for it, disabled while the line waits for any. */
 function MachineButton({ task, busy, disabled, onClick }: {
