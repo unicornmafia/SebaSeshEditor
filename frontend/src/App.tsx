@@ -10,7 +10,7 @@ import Sidebar from './components/Sidebar';
 import GlyphPicker from './components/GlyphPicker';
 import LoadingOverlay from './components/LoadingOverlay';
 import { asciiToUnicode } from './translit';
-import { machineModes, switchChoice } from './machine';
+import { machineLanguages, machineModes, switchChoice } from './machine';
 import Toolbar, { stepFontsize } from './components/Toolbar';
 import { loadTabView, openTabDocument, saveTabDocument, saveTabView } from './storage';
 import { copyAsImage } from './clipboard';
@@ -23,8 +23,8 @@ import {
 } from './files';
 import { useUndoHistory, type EditKind, type Snapshot } from './history';
 import {
-  flowOf, HIERO_FONTS, makeDirection, orientationOf,
-  type Direction, type HieroFont, type ExportFormat, type Flow, type Line, type Mode, type Orientation, type RenderResult, type StoredDocument,
+  flowOf, HIERO_FONTS, LANGUAGES_OF, makeDirection, orientationOf,
+  type Direction, type LanguageChoice, type HieroFont, type ExportFormat, type Flow, type Line, type Mode, type Orientation, type RenderResult, type StoredDocument,
   type GlyphCursor, type MachineChoices, type MachineTask,
 } from './types';
 
@@ -35,6 +35,8 @@ const PDF_SIZE_KEY = 'sebasesh.pdfFontsize';
 const DEFAULT_PDF_FONTSIZE = 20;
 const HIERO_FONT_KEY = 'sebasesh.hieroFont';
 const HIERO_OPTIONS_KEY = 'sebasesh.hieroOptionsOpen';
+const LANGUAGE_KEY = 'sebasesh.language';
+const KNOWN_WORDS_KEY = 'sebasesh.knownWords';
 const DEFAULT_FONTSIZE = 48;
 const EMPTY_RESULT: RenderResult = { ok: true, error: '', warnings: [], unicode: '', sourceFormat: 'empty' };
 
@@ -68,6 +70,23 @@ function loadHieroFont(): HieroFont {
     return HIERO_FONTS.some((f) => f.value === value) ? (value as HieroFont) : 'newgardiner';
   } catch {
     return 'newgardiner';
+  }
+}
+
+function loadLanguage(): LanguageChoice {
+  try {
+    const value = localStorage.getItem(LANGUAGE_KEY);
+    return value === 'german' || value === 'both' ? value : 'english';
+  } catch {
+    return 'english';
+  }
+}
+
+function loadKnownWords(): boolean {
+  try {
+    return localStorage.getItem(KNOWN_WORDS_KEY) === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -264,6 +283,9 @@ export default function App() {
     }
   });
   const [hieroFont, setHieroFont] = useState<HieroFont>(loadHieroFont);
+  // What SebaShem translates into, and whether it offers only readings of known words.
+  const [language, setLanguage] = useState<LanguageChoice>(loadLanguage);
+  const [knownWords, setKnownWords] = useState<boolean>(loadKnownWords);
   const [aboutOpen, setAboutOpen] = useState(false);
   // Glyph font and orientation/direction controls: collapsed unless the user opened them.
   const [hieroOptionsOpen, setHieroOptionsOpen] = useState(() => {
@@ -431,6 +453,15 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(LANGUAGE_KEY, language);
+      localStorage.setItem(KNOWN_WORDS_KEY, String(knownWords));
+    } catch {
+      // not essential
+    }
+  }, [language, knownWords]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(HIERO_OPTIONS_KEY, String(hieroOptionsOpen));
     } catch {
       // not essential
@@ -542,18 +573,21 @@ export default function App() {
     return () => box.removeEventListener('copy', onCopy);
   }, []);
 
-  /** Copy button on a line: hieroglyphic lines as image and text (like ⌘C), others as text. */
-  const copyLine = (index: number) => {
+  /**
+   * Copy button on a line: its text, which for hieroglyphic lines is their Unicode encoding.
+   * With `asImage` (Shift-click), hieroglyphic lines are copied as image and text, like ⌘C.
+   */
+  const copyLine = (index: number, asImage = false) => {
     const line = lines[index];
     const text = lineText(line);
-    if (line.mode === 'hiero' && line.rendered) {
+    if (asImage && line.mode === 'hiero' && line.rendered) {
       rememberCopy([line], text);
       copyLinesAsImage([line], text, fontsize, notify);
       return;
     }
     rememberCopy([line], text);
     navigator.clipboard?.writeText(text)
-      .then(() => notify({ kind: 'success', title: 'Copied line text' }))
+      .then(() => notify({ kind: 'success', title: line.mode === 'hiero' ? 'Copied line as Unicode' : 'Copied line text' }))
       .catch(() => notify({ kind: 'danger', title: 'Could not copy to the clipboard' }));
   };
 
@@ -857,8 +891,12 @@ export default function App() {
     const first = choices.options[0];
     if (index < 0 || !first?.length) return;
     recordEdit('newline');
-    const { task, joint } = choices;
-    const made = machineModes(task).map((mode, k) => ({ ...makeLine(mode, first[k]), origin: { task, joint, text: first[k] } }));
+    const { task, joint, languages } = choices;
+    const lineLanguages = machineLanguages(task, languages);
+    const made = machineModes(task, languages).map((mode, k) => ({
+      ...makeLine(mode, first[k]),
+      origin: { task, joint, text: first[k], ...(lineLanguages[k] && lineLanguages[k] !== 'english' ? { language: lineLanguages[k] } : {}) },
+    }));
     setLines((ls) => {
       const at = ls.findIndex((l) => l.id === id);
       return [...ls.slice(0, at), { ...ls[at], choices }, ...made, ...ls.slice(at + 1)];
@@ -885,14 +923,13 @@ export default function App() {
     });
     busy(true);
     const source = line.source;
-    const request: Promise<MachineChoices> = task === 'both'
-      ? api.machineTransliterateTranslate(source).then((r) => ({
-        task, joint: r.joint, source, index: 0,
-        options: r.alternatives.map((p) => [p.transliteration, p.translation]),
-      }))
-      : api.machineLine(task, source).then((r) => ({
-        task, joint: false, source, index: 0, options: r.alternatives.map((text) => [text]),
-      }));
+    const request: Promise<MachineChoices> = api.machine(task, source, { knownWords, languages: LANGUAGES_OF[language] })
+      .then((r) => {
+        if (r.warnings.length) notify({ kind: 'warning', title: 'SebaShem', details: r.warnings });
+        const languages = r.languages.length && !(r.languages.length === 1 && r.languages[0] === 'english')
+          ? { languages: r.languages } : {};
+        return { task, joint: r.joint, source, index: 0, options: r.options, ...languages };
+      });
     request
       .then((choices) => addMachineLinesRef.current(line.id, choices))
       .catch((err) => notify({
@@ -1583,8 +1620,11 @@ export default function App() {
           }
           focusInput('keep');
         }}
-        onOrientation={(o) => changeDirection(o, undefined)}
-        onFlow={(f) => changeDirection(undefined, f)}
+        onDirection={(o, f) => changeDirection(o, f)}
+        language={language}
+        onLanguage={(l) => { setLanguage(l); focusInput('keep'); }}
+        knownWords={knownWords}
+        onToggleKnownWords={() => { setKnownWords((k) => !k); focusInput('keep'); }}
         busy={busy}
         onMode={setMode}
         onFontsize={(s) => { changeFontsize(s); focusInput('keep'); }}

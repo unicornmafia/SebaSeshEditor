@@ -1,5 +1,14 @@
 export type Mode = 'hiero' | 'translit' | 'latin' | 'bold' | 'italic';
 
+/** A language SebaShem translates into. */
+export type Language = 'english' | 'german';
+/** The translation languages chosen in the toolbar. */
+export type LanguageChoice = 'english' | 'german' | 'both';
+export const LANGUAGES_OF: Record<LanguageChoice, Language[]> = {
+  english: ['english'], german: ['german'], both: ['english', 'german'],
+};
+export const LANGUAGE_NAMES: Record<Language, string> = { english: 'English', german: 'German' };
+
 /** What SebaShem does with a line: transliterate (hieroglyphs), translate (a transliteration), or both (hieroglyphs). */
 export type MachineTask = 'transliterate' | 'translate' | 'both';
 
@@ -11,6 +20,8 @@ export interface MachineOrigin {
   task: MachineTask;
   joint: boolean;
   text: string;
+  /** A translation's language (undefined: English, or a transliteration). */
+  language?: Language;
 }
 
 /**
@@ -25,6 +36,8 @@ export interface MachineChoices {
   source: string;
   options: string[][];
   index: number;
+  /** The translations' languages, in the order of their lines (undefined: English only). */
+  languages?: Language[];
 }
 
 /** Writing direction of a hieroglyphic line: h(orizontal)/v(ertical) + lr/rl. Default 'hlr'. */

@@ -675,11 +675,24 @@ def fake_sebashem(monkeypatch):
                     segs[1]['candidates'] = [
                         {'transliteration': 'iry pa.t', 'translation': 'the noble',
                          'marked': {'transliteration': '|R12 iry pa.t', 'translation': '|R12 the noble'}}]
+                    if body.get('german'):
+                        segs[0]['german'] = 'er sagte'
+                        segs[0]['candidates'][0]['german'] = 'er sagte'
+                        segs[0]['candidates'][1]['german'] = 'da sagte er'
+                        segs[1]['german'] = 'der Adlige'
+                        segs[1]['marked']['german'] = '|R12 der Adlige'
+                        segs[1]['candidates'][0]['german'] = 'der Adlige'
+                        segs[1]['candidates'][0]['marked']['german'] = '|R12 der Adlige'
+                    if body.get('known_words'):
+                        segs[1].update(known_words=False, unknown_words=['pa.t'])
             elif self.path == '/v1/transliterate':
                 segs = [{'transliteration': 'Dd .n .f', 'marked': None,
                          'alternatives': [{'text': 'Dd .n .f', 'marked': None}, {'text': 'Dd .in .f', 'marked': None}]},
                         {'transliteration': 'iry pa.t', 'marked': {'transliteration': '|R12 iry pa.t'},
                          'alternatives': [{'text': 'iry pa.t', 'marked': '|R12 iry pa.t'}]}]
+            elif body.get('target') == 'german':
+                segs = [{'translation': 'er sagte', 'marked': None,
+                         'alternatives': [{'text': 'er sagte', 'marked': None}]}]
             else:
                 segs = [{'translation': 'he said', 'marked': {'translation': '|R12 he said'},
                          'alternatives': [{'text': 'he said', 'marked': '|R12 he said'},
@@ -784,3 +797,47 @@ def test_sebashem_gets_gardiner_codes(fake_sebashem):
     assert gardiner_mdc('mr-iit') == 'U6-iit'
     client.post('/api/transliterate', json={'text': 'mr-r:t'})
     assert fake_sebashem == [('/v1/transliterate', 'U6-D21:X1')]
+
+
+def test_translate_into_german_and_english(fake_sebashem):
+    r = client.post('/api/translate', json={'text': 'Dd.n=f', 'languages': ['german', 'english']})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    # English first, whichever order they were asked in; the k-th choice pairs the k-th of each.
+    assert data['languages'] == ['english', 'german']
+    assert data['options'] == [['|R12 He said', 'Er sagte'], ['|R12 He spoke', 'Er sagte']]
+    assert [b.get('target') for b in fake_sebashem.bodies] == [None, 'german']
+    r = client.post('/api/translate', json={'text': 'Dd.n=f', 'languages': ['german']})
+    assert (r.json()['text'], r.json()['options']) == ('Er sagte', [['Er sagte']])
+
+
+def test_translate_rejects_other_languages(fake_sebashem):
+    assert client.post('/api/translate', json={'text': 'Dd.n=f', 'languages': ['french']}).status_code == 422
+
+
+def test_transliterate_and_translate_into_german(fake_sebashem):
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t-|R12-D21', 'languages': ['english', 'german']})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert fake_sebashem.bodies[0]['german'] is True
+    assert data['options'] == [
+        ['Dd.n.f |R12 iry pa.t', 'He said |R12 the noble', 'Er sagte |R12 der Adlige'],
+        ['Dd.in.f |R12 iry pa.t', 'So he said |R12 the noble', 'Da sagte er |R12 der Adlige']]
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t', 'languages': ['german']})
+    assert r.json()['options'][0] == ['Dd.n.f |R12 iry pa.t', 'Er sagte |R12 der Adlige']
+
+
+def test_german_needs_a_newer_sebashem(fake_sebashem):
+    fake_sebashem.missing.add('/v1/pipeline/joint')
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t', 'languages': ['german']})
+    assert r.status_code == 422 and 'German' in r.json()['detail']
+
+
+def test_known_words_is_passed_on_and_warns(fake_sebashem):
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t', 'known_words': True})
+    assert fake_sebashem.bodies[0]['known_words'] is True
+    assert r.json()['warnings'] == ['No reading uses only known words; this one has unknown words (pa.t)']
+    r = client.post('/api/transliterate', json={'text': 'mr-r:t', 'known_words': True})
+    assert fake_sebashem.bodies[1]['known_words'] is True
+    r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t'})
+    assert 'known_words' not in fake_sebashem.bodies[2] and r.json()['warnings'] == []

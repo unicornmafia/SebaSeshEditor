@@ -1,4 +1,4 @@
-import type { Direction, ExportFormat, ImportFormat, Mode, RenderResult, StoredDocument } from './types';
+import type { Direction, ExportFormat, ImportFormat, Language, MachineTask, Mode, RenderResult, StoredDocument } from './types';
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -121,42 +121,61 @@ export async function fetchSignInfo(char: string, signal?: AbortSignal): Promise
   return ((await res.json()) as { info: string }).info;
 }
 
-/** SebaShem's text for a line, and its choices for it (best first; the first is `text`). */
-export interface MachineText {
+/** How SebaShem is to answer: only readings of known words, and the languages to translate into. */
+export interface MachineOptions {
+  knownWords: boolean;
+  languages: Language[];
+}
+
+/**
+ * SebaShem's choices for the lines it puts below a line, best first: each holds their texts in
+ * order (a transliteration, a translation per language, or both). `languages` are those the
+ * translations are in; `warnings` say what it could not do as asked (no reading of known words).
+ */
+export interface MachineAnswer {
+  options: string[][];
+  languages: Language[];
+  joint: boolean;
+  warnings: string[];
+}
+
+interface MachineResponse {
   text: string;
-  alternatives: string[];
+  alternatives?: string[];
+  languages?: Language[];
+  options?: string[][];
+  warnings?: string[];
+  joint?: boolean;
+  transliteration?: string;
+  translation?: string;
 }
 
 /**
- * Machine transliteration of a hieroglyphic line, or translation of a transliteration line,
- * by SebaShem (through the server): the new line's text (MdC ASCII for a transliteration) and
- * its alternatives. Rejects with the server's explanation.
+ * SebaShem (through the server) on a line: 'transliterate' a hieroglyphic line (MdC ASCII),
+ * 'translate' a transliteration line, or 'both': a hieroglyphic line's transliteration and its
+ * translations, chosen together. Rejects with the server's explanation.
  */
-export async function machineLine(task: 'transliterate' | 'translate', text: string): Promise<MachineText> {
-  const r = (await machinePost(`/api/${task}`, text)) as Partial<MachineText> & { text: string };
-  return { text: r.text, alternatives: r.alternatives?.length ? r.alternatives : [r.text] };
+export async function machine(task: MachineTask, text: string, options: MachineOptions): Promise<MachineAnswer> {
+  const url = task === 'both' ? '/api/transliterate-translate' : `/api/${task}`;
+  const r = (await machinePost(url, { text, known_words: options.knownWords, languages: options.languages })) as MachineResponse;
+  const warnings = r.warnings ?? [];
+  if (task === 'transliterate') {
+    return { options: (r.alternatives?.length ? r.alternatives : [r.text]).map((t) => [t]), languages: [], joint: false, warnings };
+  }
+  if (r.options?.length) {
+    return { options: r.options, languages: r.languages ?? options.languages, joint: r.joint ?? false, warnings };
+  }
+  // A server without languages: English only.
+  const english = task === 'both' ? [[r.transliteration ?? '', r.translation ?? '']]
+    : (r.alternatives?.length ? r.alternatives : [r.text]).map((t) => [t]);
+  return { options: english, languages: ['english'], joint: r.joint ?? false, warnings };
 }
 
-export interface MachinePair {
-  transliteration: string;
-  translation: string;
-}
-
-/**
- * A hieroglyphic line's transliteration (MdC ASCII) and English translation by SebaShem, the
- * other pairs it offers (best first; the first is this pair), and whether it chose them together
- * (`joint`). Rejects with the server's explanation.
- */
-export async function machineTransliterateTranslate(text: string): Promise<MachinePair & { alternatives: MachinePair[]; joint: boolean }> {
-  const r = (await machinePost('/api/transliterate-translate', text)) as MachinePair & { alternatives?: MachinePair[]; joint?: boolean };
-  return { ...r, alternatives: r.alternatives?.length ? r.alternatives : [r], joint: r.joint ?? false };
-}
-
-async function machinePost(url: string, text: string): Promise<unknown> {
+async function machinePost(url: string, body: object): Promise<unknown> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;

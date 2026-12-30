@@ -361,6 +361,62 @@ body {
   border-color: var(--seba-blue-mid) !important;
 }
 
+/* ------------------------------------------------------------ toolbar menus and toggles */
+
+/* A menu button (line type, writing direction, translation language): the chosen option. */
+.pick-menu-button {
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.pick-menu-item {
+  display: flex;
+  align-items: center;
+}
+.pick-menu-icon {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 2.6em;
+  margin-right: 0.5rem;
+  color: var(--seba-steel);
+}
+.pick-menu-item.active .pick-menu-icon { color: inherit; }
+.pick-menu-item.active,
+.pick-menu-item:active {
+  background-color: var(--seba-blue);
+  color: white;
+}
+.pick-menu .mode-glyph { width: 0.9em; }
+.direction-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.direction-icon .fa-caret-right,
+.direction-icon .fa-caret-left { font-size: 0.8em; }
+.language-code {
+  font-size: 0.75em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+/* In the button the short label already names the language. */
+.pick-menu-button .language-code { display: none; }
+.pick-menu-button .language-code + .label-full,
+.pick-menu-button .language-code ~ .label-short { margin-left: 0 !important; }
+
+.known-words-toggle {
+  border: 1px solid var(--seba-steel);
+  color: var(--seba-steel);
+  background: white;
+  border-radius: 8px;
+}
+.known-words-toggle:hover { background: var(--seba-pale); color: var(--seba-blue); }
+.known-words-toggle.on,
+.known-words-toggle.on:hover {
+  background: var(--seba-blue);
+  border-color: var(--seba-blue);
+  color: white;
+}
+
 .label-short { display: none; }
 @media (max-width: 1099.98px) {
   .label-full { display: none; }

@@ -15,7 +15,8 @@ interface Props {
   onLineClick: (index: number, e: React.MouseEvent) => void;
   onMove: (index: number, delta: number) => void;
   onDelete: (index: number) => void;
-  onCopy: (index: number) => void;
+  /** `asImage`: copy a hieroglyphic line as image and text rather than as Unicode text. */
+  onCopy: (index: number, asImage: boolean) => void;
   /**
    * SebaShem: a hieroglyphic line's transliteration, or a transliteration line's translation, as
    * a new line below; or ('both') a hieroglyphic line's transliteration and translation, as two.
@@ -203,8 +204,8 @@ const DisplayBox = forwardRef<HTMLDivElement, Props>(function DisplayBox(
               {machineLive(lines, i) && <MachineMark line={line} />}
             </div>
             <div className="line-actions" onClick={(e) => e.stopPropagation()}>
-              <button type="button" className="btn btn-sm btn-link" onClick={() => onCopy(i)}
-                title={line.mode === 'hiero' ? 'Copy line (as image and text)' : 'Copy line text'}
+              <button type="button" className="btn btn-sm btn-link" onClick={(e) => onCopy(i, e.shiftKey)}
+                title={line.mode === 'hiero' ? 'Copy line as Unicode (Shift-click: as image)' : 'Copy line text'}
                 aria-label="Copy line" disabled={!line.source.trim()}>
                 <i className="fa-regular fa-copy" />
               </button>

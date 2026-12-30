@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -129,6 +130,10 @@ class MachineRequest(BaseModel):
     # transliterate: a hieroglyphic line's source (MdC or Unicode); translate: a transliteration
     # line's source (MdC ASCII).
     text: str = Field(min_length=1, max_length=10_000)
+    # Offer only transliterations whose words are all known (transliterate, transliterate-translate).
+    known_words: bool = False
+    # The languages to translate into, in this order (translate, transliterate-translate).
+    languages: list[Literal['english', 'german']] = Field(default_factory=lambda: ['english'], min_length=1)
 
 
 class MachineResponse(BaseModel):
@@ -136,16 +141,20 @@ class MachineResponse(BaseModel):
     # The text and SebaShem's other choices for it, best first.
     alternatives: list[str] = []
     warnings: list[str] = []
+    # translate: the choices in full, one text per language in `languages`, best first.
+    languages: list[str] = []
+    options: list[list[str]] = []
 
 
-def _sebashem(call, text: str) -> MachineResponse:
+def _sebashem(call, *args) -> MachineResponse:
     try:
-        result = call(text)
+        result = call(*args)
     except sebashem.SebaShemError as err:
         raise HTTPException(err.status, str(err)) from None
     if not result.text:
         raise HTTPException(422, 'SebaShem returned nothing for this line')
-    return MachineResponse(text=result.text, alternatives=[t for t in result.alternatives if t] or [result.text])
+    return MachineResponse(text=result.text, alternatives=[t for t in result.alternatives if t] or [result.text],
+                           warnings=result.warnings)
 
 
 @app.post('/api/transliterate', response_model=MachineResponse)
@@ -153,15 +162,23 @@ def machine_transliterate(req: MachineRequest):
     """A hieroglyphic line's transliteration by SebaShem (as MdC ASCII, like a transliteration line)."""
     if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to transliterate')
-    return _sebashem(sebashem.transliterate, req.text)
+    return _sebashem(sebashem.transliterate, req.text, req.known_words)
 
 
 @app.post('/api/translate', response_model=MachineResponse)
 def machine_translate(req: MachineRequest):
-    """A transliteration line's English translation by SebaShem."""
+    """A transliteration line's translation by SebaShem, into English, German or both."""
     if not req.text.strip():
         raise HTTPException(422, 'This line has no transliteration to translate')
-    return _sebashem(sebashem.translate, req.text)
+    try:
+        result = sebashem.translate_into(req.text, req.languages)
+    except sebashem.SebaShemError as err:
+        raise HTTPException(err.status, str(err)) from None
+    options = [o for o in result.options if all(o)]
+    if not options:
+        raise HTTPException(422, 'SebaShem returned nothing for this line')
+    return MachineResponse(text=options[0][0], alternatives=list(dict.fromkeys(o[0] for o in options)),
+                           languages=result.languages, options=options)
 
 
 class PipelinePair(BaseModel):
@@ -174,6 +191,10 @@ class PipelineResponse(PipelinePair):
     alternatives: list[PipelinePair] = []
     # Chosen together by /v1/pipeline/joint (false: an older SebaShem's /v1/pipeline, or a single sign).
     joint: bool = False
+    # The choices in full: the transliteration, then a translation per language in `languages`.
+    languages: list[str] = []
+    options: list[list[str]] = []
+    warnings: list[str] = []
 
 
 @app.post('/api/transliterate-translate', response_model=PipelineResponse)
@@ -182,16 +203,16 @@ def machine_pipeline(req: MachineRequest):
     if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to translate')
     try:
-        result = sebashem.transliterate_and_translate(req.text)
+        result = sebashem.transliterate_and_translate(req.text, req.languages, req.known_words)
     except sebashem.SebaShemError as err:
         raise HTTPException(err.status, str(err)) from None
-    if not result.transliteration or not result.translation:
+    options = [o for o in result.options if all(o)]
+    if not options:
         raise HTTPException(422, 'SebaShem returned nothing for this line')
-    pairs = [PipelinePair(transliteration=t, translation=e) for t, e in result.alternatives if t and e]
-    return PipelineResponse(transliteration=result.transliteration, translation=result.translation,
-                            alternatives=pairs or [PipelinePair(transliteration=result.transliteration,
-                                                                translation=result.translation)],
-                            joint=result.joint)
+    pairs = [PipelinePair(transliteration=o[0], translation=o[1]) for o in options]
+    return PipelineResponse(transliteration=options[0][0], translation=options[0][1], alternatives=pairs,
+                            joint=result.joint, languages=result.languages, options=options,
+                            warnings=result.warnings)
 
 
 @app.get('/api/health')

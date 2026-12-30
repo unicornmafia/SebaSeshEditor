@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { HIERO_FONTS, MODES, type ExportFormat, type Flow, type HieroFont, type Mode, type Orientation } from '../types';
+import {
+  HIERO_FONTS, MODES, makeDirection, type Direction, type ExportFormat, type Flow, type HieroFont, type LanguageChoice, type Mode,
+  type Orientation,
+} from '../types';
 import ModeIcon from './ModeIcon';
+import PickMenu, { type PickOption } from './PickMenu';
 import { CAN_OPEN_WITH_PICKER, clearRecent, listRecent, type RecentFile } from '../files';
 
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
@@ -24,14 +28,28 @@ export function stepFontsize(size: number, delta: number): number {
   return [...FONT_SIZES].reverse().find((s) => s < size) ?? FONT_SIZES[0];
 }
 
-const ORIENTATIONS: { value: Orientation; label: string; short: string; icon: string }[] = [
-  { value: 'h', label: 'Horizontal', short: 'Hor', icon: 'fa-solid fa-arrows-left-right' },
-  { value: 'v', label: 'Vertical', short: 'Vert', icon: 'fa-solid fa-arrows-up-down' },
+const MODE_OPTIONS: PickOption<Mode>[] = MODES.map((m) => ({
+  value: m.mode, label: m.label, short: m.short, icon: <ModeIcon mode={m} />, title: `${m.label} line`,
+}));
+
+/** The four writing directions of a hieroglyphic line: orientation and flow together. */
+const DIRECTION_OPTIONS: PickOption<Direction>[] = [
+  { value: 'hlr', label: 'Horizontal, left to right', short: 'Hor L→R', icon: <i className="fa-solid fa-arrow-right-long" /> },
+  { value: 'hrl', label: 'Horizontal, right to left', short: 'Hor R→L', icon: <i className="fa-solid fa-arrow-left-long" /> },
+  // Columns read top to bottom, the columns themselves left to right or right to left.
+  { value: 'vlr', label: 'Vertical, left to right', short: 'Vert L→R',
+    icon: <span className="direction-icon"><i className="fa-solid fa-arrow-down-long" /><i className="fa-solid fa-caret-right" /></span> },
+  { value: 'vrl', label: 'Vertical, right to left', short: 'Vert R→L',
+    icon: <span className="direction-icon"><i className="fa-solid fa-caret-left" /><i className="fa-solid fa-arrow-down-long" /></span> },
 ];
 
-const FLOWS: { value: Flow; label: string; title: string; icon: string }[] = [
-  { value: 'lr', label: 'L→R', title: 'Left to right', icon: 'fa-solid fa-arrow-right-long' },
-  { value: 'rl', label: 'R→L', title: 'Right to left', icon: 'fa-solid fa-arrow-left-long' },
+const LANGUAGE_OPTIONS: PickOption<LanguageChoice>[] = [
+  { value: 'english', label: 'English', short: 'EN', icon: <span className="language-code">EN</span>,
+    title: 'SebaShem translates into English' },
+  { value: 'german', label: 'German', short: 'DE', icon: <span className="language-code">DE</span>,
+    title: 'SebaShem translates into German' },
+  { value: 'both', label: 'English and German', short: 'EN+DE', icon: <span className="language-code">EN+DE</span>,
+    title: 'SebaShem adds an English and a German translation' },
 ];
 
 /** Direction of the hieroglyphic line(s) the direction buttons act on; null parts are mixed. */
@@ -78,10 +96,16 @@ interface Props {
   onClearSelection: () => void;
   onUndo: () => void;
   onRedo: () => void;
-  onOrientation: (o: Orientation) => void;
+  /** Sets the orientation and flow of the target hieroglyphic lines. */
+  onDirection: (o: Orientation, f: Flow) => void;
   onHieroFont: (font: HieroFont) => void;
   onToggleHieroOptions: () => void;
-  onFlow: (f: Flow) => void;
+  /** The languages SebaShem translates into. */
+  language: LanguageChoice;
+  onLanguage: (l: LanguageChoice) => void;
+  /** Whether SebaShem offers only transliterations whose words are all known. */
+  knownWords: boolean;
+  onToggleKnownWords: () => void;
   onNew: () => void;
   onImport: (file: File) => void;
   /** Opens a file through the browser's picker (only where CAN_OPEN_WITH_PICKER). */
@@ -97,7 +121,8 @@ interface Props {
 
 export default function Toolbar({
   mode, fontsize, selectionCount, canUndo, canRedo, direction, hieroFont, hieroOptionsOpen, busy,
-  onMode, onFontsize, onFontsizeStep, onClearSelection, onUndo, onRedo, onOrientation, onFlow, onHieroFont, onToggleHieroOptions,
+  onMode, onFontsize, onFontsizeStep, onClearSelection, onUndo, onRedo, onDirection, onHieroFont, onToggleHieroOptions,
+  language, onLanguage, knownWords, onToggleKnownWords,
   onNew, onImport, onOpenPicker, onOpenRecent, onExport, pdfFontsize, onPdfFontsize, onPrint, onSave,
 }: Props) {
   const [exportOpen, setExportOpen] = useState(false);
@@ -262,29 +287,28 @@ export default function Toolbar({
         </button>
       </div>
 
-      <div className="btn-group" role="group" aria-label="Line type">
-        {MODES.map((m) => (
-          <span key={m.mode} className="d-contents">
-            <input
-              type="radio"
-              className="btn-check"
-              name="mode"
-              id={`mode-${m.mode}`}
-              checked={mode === m.mode}
-              onChange={() => onMode(m.mode)}
-            />
-            <label className="btn btn-outline-primary search_config" htmlFor={`mode-${m.mode}`} title={`${m.label} line`}
-              onMouseDown={(e) => e.preventDefault() /* keep focus in the input line */}>
-              <ModeIcon mode={m} className="me-1" />
-              <span className="label-full">{m.label}</span>
-              <span className="label-short">{m.short}</span>
-            </label>
-          </span>
-        ))}
-      </div>
+      <PickMenu options={MODE_OPTIONS} value={mode} onChange={onMode} label="Line type" className="mode-menu" />
+
+      {!direction.disabled && (
+        <PickMenu options={DIRECTION_OPTIONS} label="Writing direction"
+          value={direction.orientation && direction.flow ? makeDirection(direction.orientation, direction.flow) : null}
+          hint={selectionCount ? 'of the selected hieroglyphic lines' : 'of the hieroglyphic line'}
+          onChange={(d) => onDirection(d[0] as Orientation, d.slice(1) as Flow)} />
+      )}
+
+      <PickMenu options={LANGUAGE_OPTIONS} value={language} onChange={onLanguage} label="Translate into" />
+
+      <button type="button" className={`btn btn-sm known-words-toggle${knownWords ? ' on' : ''}`}
+        onMouseDown={(e) => e.preventDefault()} onClick={onToggleKnownWords} aria-pressed={knownWords}
+        title={knownWords
+          ? 'Known words only: SebaShem offers only transliterations whose words are in the corpora or dictionaries (click to allow any)'
+          : 'Any words: SebaShem may offer transliterations with words in no corpus or dictionary (click to limit to known words)'}>
+        <i className="fa-solid fa-spell-check" />
+        <span className="ms-1 label-text">Known words</span>
+      </button>
 
       {/* Layout toggle: font size (any line) plus, for hieroglyphic lines (the current line, or a
-          selection that includes some), glyph font, orientation and direction. */}
+          selection that includes some), the glyph font. */}
       <button
         type="button"
         className={`btn btn-sm hiero-options-toggle${hieroOptionsOpen ? ' open' : ''}`}
@@ -297,10 +321,6 @@ export default function Toolbar({
         <i className="fa-solid fa-sliders" />
         <span className="ms-1 label-text">Layout</span>
         <i className={`fa-solid ${hieroOptionsOpen ? 'fa-chevron-left' : 'fa-chevron-right'} ms-1 toggle-chevron`} />
-        {/* Marks a line set to something other than horizontal left-to-right while collapsed. */}
-        {!hieroOptionsOpen && !direction.disabled && (direction.orientation !== 'h' || direction.flow !== 'lr') && (
-          <span className="hiero-options-dot" aria-hidden="true" />
-        )}
       </button>
       {hieroOptionsOpen && (
         <div className="input-group input-group-sm fontsize-group"
@@ -328,38 +348,6 @@ export default function Toolbar({
               onChange={(e) => onHieroFont(e.target.value as HieroFont)}>
               {HIERO_FONTS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
-          </div>
-
-          <div className="btn-group" role="group" aria-label="Orientation of hieroglyphic lines">
-            {ORIENTATIONS.map((o) => (
-              <span key={o.value} className="d-contents">
-                <input type="radio" className="btn-check" name="orientation" id={`orientation-${o.value}`}
-                  checked={direction.orientation === o.value}
-                  onChange={() => onOrientation(o.value)} />
-                <label className="btn btn-outline-primary search_config" htmlFor={`orientation-${o.value}`}
-                  title={`${o.label} hieroglyphic line${selectionCount ? 's (selected)' : ''}`}
-                  onMouseDown={(e) => e.preventDefault()}>
-                  <i className={`${o.icon} me-1`} />
-                  <span className="label-full">{o.label}</span>
-                  <span className="label-short">{o.short}</span>
-                </label>
-              </span>
-            ))}
-          </div>
-
-          <div className="btn-group" role="group" aria-label="Direction of hieroglyphic lines">
-            {FLOWS.map((f) => (
-              <span key={f.value} className="d-contents">
-                <input type="radio" className="btn-check" name="flow" id={`flow-${f.value}`}
-                  checked={direction.flow === f.value}
-                  onChange={() => onFlow(f.value)} />
-                <label className="btn btn-outline-primary search_config" htmlFor={`flow-${f.value}`}
-                  title={`${f.title}${selectionCount ? ' (selected hieroglyphic lines)' : ''}`}
-                  onMouseDown={(e) => e.preventDefault()}>
-                  <i className={`${f.icon} me-1`} /><span className="label-text">{f.label}</span>
-                </label>
-              </span>
-            ))}
           </div>
         </>
       )}
