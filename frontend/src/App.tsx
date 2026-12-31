@@ -24,7 +24,7 @@ import {
 import { useUndoHistory, type EditKind, type Snapshot } from './history';
 import {
   flowOf, HIERO_FONTS, LANGUAGES_OF, makeDirection, orientationOf,
-  type Direction, type LanguageChoice, type HieroFont, type ExportFormat, type Flow, type Line, type Mode, type Orientation, type RenderResult, type StoredDocument,
+  type Direction, type LanguageChoice, type TransliteratorChoice, type HieroFont, type ExportFormat, type Flow, type Line, type Mode, type Orientation, type RenderResult, type StoredDocument,
   type GlyphCursor, type MachineChoices, type MachineTask,
 } from './types';
 
@@ -37,6 +37,7 @@ const HIERO_FONT_KEY = 'sebasesh.hieroFont';
 const HIERO_OPTIONS_KEY = 'sebasesh.hieroOptionsOpen';
 const LANGUAGE_KEY = 'sebasesh.language';
 const KNOWN_WORDS_KEY = 'sebasesh.knownWords';
+const TRANSLITERATOR_KEY = 'sebasesh.transliterator';
 const DEFAULT_FONTSIZE = 48;
 const EMPTY_RESULT: RenderResult = { ok: true, error: '', warnings: [], unicode: '', sourceFormat: 'empty' };
 
@@ -79,6 +80,14 @@ function loadLanguage(): LanguageChoice {
     return value === 'german' || value === 'both' ? value : 'english';
   } catch {
     return 'english';
+  }
+}
+
+function loadTransliterator(): TransliteratorChoice {
+  try {
+    return localStorage.getItem(TRANSLITERATOR_KEY) === 'accurate' ? 'accurate' : 'fast';
+  } catch {
+    return 'fast';
   }
 }
 
@@ -286,6 +295,7 @@ export default function App() {
   // What SebaShem translates into, and whether it offers only readings of known words.
   const [language, setLanguage] = useState<LanguageChoice>(loadLanguage);
   const [knownWords, setKnownWords] = useState<boolean>(loadKnownWords);
+  const [transliterator, setTransliterator] = useState<TransliteratorChoice>(loadTransliterator);
   const [aboutOpen, setAboutOpen] = useState(false);
   // Glyph font and orientation/direction controls: collapsed unless the user opened them.
   const [hieroOptionsOpen, setHieroOptionsOpen] = useState(() => {
@@ -455,10 +465,11 @@ export default function App() {
     try {
       localStorage.setItem(LANGUAGE_KEY, language);
       localStorage.setItem(KNOWN_WORDS_KEY, String(knownWords));
+      localStorage.setItem(TRANSLITERATOR_KEY, transliterator);
     } catch {
       // not essential
     }
-  }, [language, knownWords]);
+  }, [language, knownWords, transliterator]);
 
   useEffect(() => {
     try {
@@ -928,7 +939,7 @@ export default function App() {
     });
     busy(true);
     const source = line.source;
-    const request: Promise<MachineChoices> = api.machine(task, source, { knownWords, languages: LANGUAGES_OF[language] })
+    const request: Promise<MachineChoices> = api.machine(task, source, { knownWords, languages: LANGUAGES_OF[language], transliterator })
       .then((r) => {
         if (r.warnings.length) notify({ kind: 'warning', title: 'SebaShem', details: r.warnings });
         const languages = r.languages.length && !(r.languages.length === 1 && r.languages[0] === 'english')
@@ -1630,6 +1641,8 @@ export default function App() {
         onLanguage={(l) => { setLanguage(l); focusInput('keep'); }}
         knownWords={knownWords}
         onToggleKnownWords={() => { setKnownWords((k) => !k); focusInput('keep'); }}
+        transliterator={transliterator}
+        onTransliterator={(t) => { setTransliterator(t); focusInput('keep'); }}
         busy={busy}
         onMode={setMode}
         onFontsize={(s) => { changeFontsize(s); focusInput('keep'); }}

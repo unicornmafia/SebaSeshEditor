@@ -4,6 +4,8 @@ export type Mode = 'hiero' | 'translit' | 'latin' | 'bold' | 'italic';
 export type Language = 'english' | 'german';
 /** The translation languages chosen in the toolbar. */
 export type LanguageChoice = 'english' | 'german' | 'both';
+/** SebaShem's transliterator: fast, or accurate (better readings, several times slower). */
+export type TransliteratorChoice = 'fast' | 'accurate';
 export const LANGUAGES_OF: Record<LanguageChoice, Language[]> = {
   english: ['english'], german: ['german'], both: ['english', 'german'],
 };

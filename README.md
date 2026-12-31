@@ -132,6 +132,13 @@ punctuation are offered once. The arrows, and the robots on those lines, go away
 lines are edited, moved, or no longer directly below, or the line itself is changed; undo brings
 them back. The choices are kept
 with the line they came from (`choices`).
+
+The toolbar's Transliterator menu picks which SebaShem model reads the hieroglyphs: Fast (the
+default) or Accurate (slower), SebaShem's ByT5 model, which gets more readings right but takes
+several times as long (about 4 s rather than 2 s a line for the translate button on the swarm).
+The choice is remembered in the browser and sent as `transliterator`; a SebaShem without the
+accurate model answers with a notice.
+
 The editor's server calls SebaShem (the browser never
 does), at `SEBASHEM_URL`: by default `http://localhost:8000`, and in `docker-compose.yml`
 `http://host.docker.internal:8000`, a SebaShem running on the host (`docker compose up` in

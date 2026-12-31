@@ -132,6 +132,9 @@ class MachineRequest(BaseModel):
     text: str = Field(min_length=1, max_length=10_000)
     # Offer only transliterations whose words are all known (transliterate, transliterate-translate).
     known_words: bool = False
+    # Which transliterator: fast, or accurate (SebaShem's ByT5 model: better readings, several times
+    # slower) (transliterate, transliterate-translate).
+    transliterator: Literal['fast', 'accurate'] = 'fast'
     # The languages to translate into, in this order (translate, transliterate-translate).
     languages: list[Literal['english', 'german']] = Field(default_factory=lambda: ['english'], min_length=1)
 
@@ -162,7 +165,7 @@ def machine_transliterate(req: MachineRequest):
     """A hieroglyphic line's transliteration by SebaShem (as MdC ASCII, like a transliteration line)."""
     if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to transliterate')
-    return _sebashem(sebashem.transliterate, req.text, req.known_words)
+    return _sebashem(sebashem.transliterate, req.text, req.known_words, req.transliterator)
 
 
 @app.post('/api/translate', response_model=MachineResponse)
@@ -203,7 +206,7 @@ def machine_pipeline(req: MachineRequest):
     if not hiero.interpret(req.text).unicode.strip():
         raise HTTPException(422, 'This line has no hieroglyphs to translate')
     try:
-        result = sebashem.transliterate_and_translate(req.text, req.languages, req.known_words)
+        result = sebashem.transliterate_and_translate(req.text, req.languages, req.known_words, req.transliterator)
     except sebashem.SebaShemError as err:
         raise HTTPException(err.status, str(err)) from None
     options = [o for o in result.options if all(o)]

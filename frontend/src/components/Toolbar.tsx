@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  HIERO_FONTS, MODES, makeDirection, type Direction, type ExportFormat, type Flow, type HieroFont, type LanguageChoice, type Mode,
+  HIERO_FONTS, MODES, makeDirection, type Direction, type ExportFormat, type Flow, type HieroFont, type LanguageChoice, type Mode, type TransliteratorChoice,
   type Orientation,
 } from '../types';
 import ModeIcon from './ModeIcon';
@@ -50,6 +50,13 @@ const LANGUAGE_OPTIONS: PickOption<LanguageChoice>[] = [
     title: 'SebaShem translates into German' },
   { value: 'both', label: 'English and German', short: 'EN+DE', icon: <span className="language-code">EN+DE</span>,
     title: 'SebaShem adds an English and a German translation' },
+];
+
+const TRANSLITERATOR_OPTIONS: PickOption<TransliteratorChoice>[] = [
+  { value: 'fast', label: 'Fast', icon: <i className="fa-solid fa-bolt" />,
+    title: 'SebaShem reads the hieroglyphs with its fast transliterator' },
+  { value: 'accurate', label: 'Accurate (slower)', short: 'Accurate', icon: <i className="fa-solid fa-bullseye" />,
+    title: 'SebaShem reads the hieroglyphs with its ByT5 transliterator: better readings, several times slower' },
 ];
 
 /** Direction of the hieroglyphic line(s) the direction buttons act on; null parts are mixed. */
@@ -106,6 +113,9 @@ interface Props {
   /** Whether SebaShem offers only transliterations whose words are all known. */
   knownWords: boolean;
   onToggleKnownWords: () => void;
+  /** Which transliterator SebaShem reads hieroglyphs with. */
+  transliterator: TransliteratorChoice;
+  onTransliterator: (t: TransliteratorChoice) => void;
   onNew: () => void;
   onImport: (file: File) => void;
   /** Opens a file through the browser's picker (only where CAN_OPEN_WITH_PICKER). */
@@ -122,7 +132,7 @@ interface Props {
 export default function Toolbar({
   mode, fontsize, selectionCount, canUndo, canRedo, direction, hieroFont, hieroOptionsOpen, busy,
   onMode, onFontsize, onFontsizeStep, onClearSelection, onUndo, onRedo, onDirection, onHieroFont, onToggleHieroOptions,
-  language, onLanguage, knownWords, onToggleKnownWords,
+  language, onLanguage, knownWords, onToggleKnownWords, transliterator, onTransliterator,
   onNew, onImport, onOpenPicker, onOpenRecent, onExport, pdfFontsize, onPdfFontsize, onPrint, onSave,
 }: Props) {
   const [exportOpen, setExportOpen] = useState(false);
@@ -290,6 +300,9 @@ export default function Toolbar({
       <PickMenu options={MODE_OPTIONS} value={mode} onChange={onMode} label="Line type" className="mode-menu" />
 
       <PickMenu options={LANGUAGE_OPTIONS} value={language} onChange={onLanguage} label="Translate into" />
+
+      <PickMenu options={TRANSLITERATOR_OPTIONS} value={transliterator} onChange={onTransliterator}
+        label="Transliterator" />
 
       <button type="button" className={`btn btn-sm known-words-toggle${knownWords ? ' on' : ''}`}
         onMouseDown={(e) => e.preventDefault()} onClick={onToggleKnownWords} aria-pressed={knownWords}

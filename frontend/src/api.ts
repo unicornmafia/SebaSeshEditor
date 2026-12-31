@@ -1,4 +1,4 @@
-import type { Direction, ExportFormat, ImportFormat, Language, MachineTask, Mode, RenderResult, StoredDocument } from './types';
+import type { Direction, ExportFormat, ImportFormat, Language, MachineTask, Mode, RenderResult, StoredDocument, TransliteratorChoice } from './types';
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -121,10 +121,12 @@ export async function fetchSignInfo(char: string, signal?: AbortSignal): Promise
   return ((await res.json()) as { info: string }).info;
 }
 
-/** How SebaShem is to answer: only readings of known words, and the languages to translate into. */
+/** How SebaShem is to answer: only readings of known words, the languages to translate into, and
+ * which transliterator reads the hieroglyphs. */
 export interface MachineOptions {
   knownWords: boolean;
   languages: Language[];
+  transliterator: TransliteratorChoice;
 }
 
 /**
@@ -157,7 +159,7 @@ interface MachineResponse {
  */
 export async function machine(task: MachineTask, text: string, options: MachineOptions): Promise<MachineAnswer> {
   const url = task === 'both' ? '/api/transliterate-translate' : `/api/${task}`;
-  const r = (await machinePost(url, { text, known_words: options.knownWords, languages: options.languages })) as MachineResponse;
+  const r = (await machinePost(url, { text, known_words: options.knownWords, languages: options.languages, transliterator: options.transliterator })) as MachineResponse;
   const warnings = r.warnings ?? [];
   if (task === 'transliterate') {
     return { options: (r.alternatives?.length ? r.alternatives : [r.text]).map((t) => [t]), languages: [], joint: false, warnings };

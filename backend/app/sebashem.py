@@ -175,12 +175,19 @@ def _sign_reading(source: str) -> str | None:
     return ' '.join('|' + p.ref if p.ref is not None else reading for p in interp.parts)
 
 
-def transliterate(source: str, known_words: bool = False) -> Result:
+def _transliterator(name: str) -> dict:
+    """The request option for SebaShem's transliterator (none for the default, so an older SebaShem
+    still answers)."""
+    return {'transliterator': name} if name != 'fast' else {}
+
+
+def transliterate(source: str, known_words: bool = False, transliterator: str = 'fast') -> Result:
     """A hieroglyphic line's transliteration (MdC ASCII) and its alternatives (with known_words,
-    only readings whose words are all known, when there are any)."""
+    only readings whose words are all known, when there are any). `transliterator` is 'fast' or
+    'accurate' (slower)."""
     if reading := _sign_reading(source):
         return Result(reading, [reading])
-    options = {'known_words': True} if known_words else {}
+    options = {**({'known_words': True} if known_words else {}), **_transliterator(transliterator)}
     data = _post('/v1/transliterate', gardiner_mdc(source), alternatives=ALTERNATIVES, **options)
     choices = _combined([[join_suffixes(t) for t in _segment_options(seg, 'transliteration')]
                          for seg in data['segments']])
@@ -244,7 +251,8 @@ def _result(options: list[list[str]], languages: list[str], joint: bool, warning
                           options, warnings)
 
 
-def transliterate_and_translate(source: str, languages=('english',), known_words: bool = False) -> PipelineResult:
+def transliterate_and_translate(source: str, languages=('english',), known_words: bool = False,
+                                transliterator: str = 'fast') -> PipelineResult:
     """A hieroglyphic line's transliteration (MdC ASCII) and its translation into each of
     `languages`, chosen together, with the other choices SebaShem compared. (The English
     translation always judges the reading; German is the chosen reading's translation.)"""
@@ -254,7 +262,7 @@ def transliterate_and_translate(source: str, languages=('english',), known_words
         return _result([[reading, *o] for o in translations.options], languages, False, [])
     mdc = gardiner_mdc(source)
     options = {**({'german': True} if 'german' in languages else {}),
-               **({'known_words': True} if known_words else {})}
+               **({'known_words': True} if known_words else {}), **_transliterator(transliterator)}
     joint = True
     try:
         data = _post('/v1/pipeline/joint', mdc, **options)

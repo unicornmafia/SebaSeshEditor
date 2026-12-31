@@ -841,3 +841,12 @@ def test_known_words_is_passed_on_and_warns(fake_sebashem):
     assert fake_sebashem.bodies[1]['known_words'] is True
     r = client.post('/api/transliterate-translate', json={'text': 'mr-r:t'})
     assert 'known_words' not in fake_sebashem.bodies[2] and r.json()['warnings'] == []
+
+
+def test_accurate_transliterator_is_passed_on(fake_sebashem):
+    client.post('/api/transliterate-translate', json={'text': 'mr-r:t', 'transliterator': 'accurate'})
+    client.post('/api/transliterate', json={'text': 'mr-r:t', 'transliterator': 'accurate'})
+    client.post('/api/transliterate', json={'text': 'mr-r:t'})
+    assert [b.get('transliterator') for b in fake_sebashem.bodies] == ['accurate', 'accurate', None]
+    r = client.post('/api/transliterate', json={'text': 'mr-r:t', 'transliterator': 'slow'})
+    assert r.status_code == 422
