@@ -1189,3 +1189,10 @@ body {
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* While SebaShem is transliterating or translating: a spinner on the mouse pointer (the
+   editor stays usable, so "progress" rather than "wait"). */
+body.machine-busy,
+body.machine-busy * {
+  cursor: progress !important;
+}

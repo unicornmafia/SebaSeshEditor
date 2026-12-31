@@ -882,6 +882,11 @@ export default function App() {
 
   /** Lines waiting for SebaShem, and what for. */
   const [machineBusy, setMachineBusy] = useState<Map<string, MachineTask>>(() => new Map());
+  // A busy mouse pointer while SebaShem is working on any line.
+  useEffect(() => {
+    document.body.classList.toggle('machine-busy', machineBusy.size > 0);
+  }, [machineBusy]);
+  useEffect(() => () => document.body.classList.remove('machine-busy'), []);
   /**
    * Puts SebaShem's first choice in new lines below line `id` (wherever it is by now), marked as
    * SebaShem's, and keeps all its choices on line `id` so they can be switched.

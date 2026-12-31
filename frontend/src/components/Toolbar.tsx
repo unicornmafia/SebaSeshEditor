@@ -86,7 +86,7 @@ interface Props {
   canRedo: boolean;
   direction: DirectionState;
   hieroFont: HieroFont;
-  /** Whether the glyph font and orientation/direction controls are expanded. */
+  /** Whether the layout controls (font size, writing direction, glyph font) are expanded. */
   hieroOptionsOpen: boolean;
   busy: boolean;
   onMode: (mode: Mode) => void;
@@ -289,13 +289,6 @@ export default function Toolbar({
 
       <PickMenu options={MODE_OPTIONS} value={mode} onChange={onMode} label="Line type" className="mode-menu" />
 
-      {!direction.disabled && (
-        <PickMenu options={DIRECTION_OPTIONS} label="Writing direction"
-          value={direction.orientation && direction.flow ? makeDirection(direction.orientation, direction.flow) : null}
-          hint={selectionCount ? 'of the selected hieroglyphic lines' : 'of the hieroglyphic line'}
-          onChange={(d) => onDirection(d[0] as Orientation, d.slice(1) as Flow)} />
-      )}
-
       <PickMenu options={LANGUAGE_OPTIONS} value={language} onChange={onLanguage} label="Translate into" />
 
       <button type="button" className={`btn btn-sm known-words-toggle${knownWords ? ' on' : ''}`}
@@ -308,7 +301,7 @@ export default function Toolbar({
       </button>
 
       {/* Layout toggle: font size (any line) plus, for hieroglyphic lines (the current line, or a
-          selection that includes some), the glyph font. */}
+          selection that includes some), the writing direction and the glyph font. */}
       <button
         type="button"
         className={`btn btn-sm hiero-options-toggle${hieroOptionsOpen ? ' open' : ''}`}
@@ -341,6 +334,10 @@ export default function Toolbar({
       )}
       {!direction.disabled && hieroOptionsOpen && (
         <>
+          <PickMenu options={DIRECTION_OPTIONS} label="Writing direction"
+            value={direction.orientation && direction.flow ? makeDirection(direction.orientation, direction.flow) : null}
+            hint={selectionCount ? 'of the selected hieroglyphic lines' : 'of the hieroglyphic line'}
+            onChange={(d) => onDirection(d[0] as Orientation, d.slice(1) as Flow)} />
           <div className="input-group input-group-sm glyphfont-group"
             title="Hieroglyph font for the main window (PDF/SVG export always uses NewGardiner)">
             <span className="input-group-text glyphfont-icon" aria-hidden="true">{'\u{13000}'}</span>
